@@ -478,6 +478,7 @@ fn help_reflects_effective_configuration_and_quit_is_clean() {
     assert!(help.contains("setting.show-commit=\"git\" \"show\""));
     assert!(help.contains("setting.show=\"git\" \"show\""));
     assert!(help.contains("binding.d=show-mode\n"));
+    assert!(help.contains("binding.m=log-mode\n"));
     assert!(help.contains("binding.x=move-down\n"));
 
     let quit = stdout(run("q", ""));
@@ -503,6 +504,24 @@ fn q_backs_out_through_focus_levels_before_quitting() {
     let quit = stdout(run("d;enter;q;q;q", ""));
     assert!(quit.contains("screen=log\n"));
     assert!(quit.contains("running=false\n"));
+}
+
+#[test]
+fn log_shortcut_returns_directly_to_the_log_without_resetting_selection() {
+    for script in ["down;?;m", "down;d;enter;enter;m", "down;d;x"] {
+        let output = stdout(run(script, "bind x log-mode\n"));
+        assert!(output.contains("screen=log\n"), "{output}");
+        assert!(output.contains("selected=1\n"), "{output}");
+    }
+
+    let preview = stdout(run_preview("enter;m", ""));
+    assert!(preview.contains("screen=log\n"), "{preview}");
+    assert!(preview.contains("preview.focused=false\n"), "{preview}");
+
+    let directory = status_fixture();
+    let status = stdout(run_in(&directory, "s;enter;enter;m", ""));
+    assert!(status.contains("screen=log\n"), "{status}");
+    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

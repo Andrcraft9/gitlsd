@@ -34,6 +34,7 @@ gitlsd feature/topic
 | Escape, `q` | Go back or quit |
 | Ctrl-C | Quit |
 | `p` | Toggle preview |
+| `m` | Jump to the main log (action `log-mode`) |
 | `d` | Show selected commit |
 | `s` | Toggle status |
 | Tab | Switch status group |

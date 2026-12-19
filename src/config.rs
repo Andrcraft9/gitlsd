@@ -53,6 +53,7 @@ pub enum SearchAction {
 pub enum GlobalAction {
     Command,
     Help,
+    Log,
     OpenEditor,
     ToggleWrap,
     Refresh,
@@ -79,7 +80,7 @@ pub enum StatusAction {
 }
 
 impl Action {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Navigation(NavigationAction::MoveDown),
         Self::Navigation(NavigationAction::MoveUp),
         Self::Navigation(NavigationAction::NextChunk),
@@ -99,6 +100,7 @@ impl Action {
         Self::Search(SearchAction::Previous),
         Self::Global(GlobalAction::Command),
         Self::Global(GlobalAction::Help),
+        Self::Global(GlobalAction::Log),
         Self::Global(GlobalAction::OpenEditor),
         Self::Global(GlobalAction::ToggleWrap),
         Self::Global(GlobalAction::Refresh),
@@ -161,6 +163,7 @@ impl GlobalAction {
         match self {
             Self::Command => "command",
             Self::Help => "help",
+            Self::Log => "log-mode",
             Self::OpenEditor => "open-editor",
             Self::ToggleWrap => "toggle-wrap",
             Self::Refresh => "refresh",
@@ -394,6 +397,7 @@ impl Default for Config {
             (Key::Char('N'), Action::Search(SearchAction::Previous)),
             (Key::Char(':'), Action::Global(GlobalAction::Command)),
             (Key::Char('?'), Action::Global(GlobalAction::Help)),
+            (Key::Char('m'), Action::Global(GlobalAction::Log)),
             (Key::Char('e'), Action::Global(GlobalAction::OpenEditor)),
             (Key::Char('w'), Action::Global(GlobalAction::ToggleWrap)),
             (Key::Escape, Action::Global(GlobalAction::Back)),
@@ -1676,6 +1680,7 @@ mod tests {
             "search-previous",
             "command",
             "help",
+            "log-mode",
             "open-editor",
             "toggle-wrap",
             "refresh",

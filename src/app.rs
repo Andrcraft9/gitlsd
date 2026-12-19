@@ -1078,6 +1078,14 @@ impl App {
                 self.screen = Screen::Help(HelpState::default());
                 self.status = "Showing effective configuration".into();
             }
+            GlobalAction::Log => {
+                if self.active_pane() != ActivePane::Log {
+                    self.screen = Screen::Log;
+                    self.log.preview_focused = false;
+                    self.input = InputMode::Normal;
+                    self.status.clear();
+                }
+            }
             GlobalAction::OpenEditor => self.request_editor(source),
             GlobalAction::ToggleWrap => self.wrap_lines = !self.wrap_lines,
             GlobalAction::Refresh => self.refresh(source),
