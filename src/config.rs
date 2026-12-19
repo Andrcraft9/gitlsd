@@ -52,6 +52,7 @@ pub enum GlobalAction {
     Command,
     Help,
     OpenEditor,
+    ToggleWrap,
     Refresh,
     Back,
     Quit,
@@ -76,7 +77,7 @@ pub enum StatusAction {
 }
 
 impl Action {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Navigation(NavigationAction::MoveDown),
         Self::Navigation(NavigationAction::MoveUp),
         Self::Navigation(NavigationAction::NextChunk),
@@ -95,6 +96,7 @@ impl Action {
         Self::Global(GlobalAction::Command),
         Self::Global(GlobalAction::Help),
         Self::Global(GlobalAction::OpenEditor),
+        Self::Global(GlobalAction::ToggleWrap),
         Self::Global(GlobalAction::Refresh),
         Self::Global(GlobalAction::Back),
         Self::Global(GlobalAction::Quit),
@@ -154,6 +156,7 @@ impl GlobalAction {
             Self::Command => "command",
             Self::Help => "help",
             Self::OpenEditor => "open-editor",
+            Self::ToggleWrap => "toggle-wrap",
             Self::Refresh => "refresh",
             Self::Back => "back",
             Self::Quit => "quit",
@@ -376,6 +379,7 @@ impl Default for Config {
             (Key::Char(':'), Action::Global(GlobalAction::Command)),
             (Key::Char('?'), Action::Global(GlobalAction::Help)),
             (Key::Char('e'), Action::Global(GlobalAction::OpenEditor)),
+            (Key::Char('w'), Action::Global(GlobalAction::ToggleWrap)),
             (Key::Escape, Action::Global(GlobalAction::Back)),
             (Key::Char('q'), Action::Global(GlobalAction::Back)),
             (Key::Ctrl('c'), Action::Global(GlobalAction::Quit)),
@@ -1655,6 +1659,7 @@ mod tests {
             "command",
             "help",
             "open-editor",
+            "toggle-wrap",
             "refresh",
             "back",
             "quit",

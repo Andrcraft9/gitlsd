@@ -4,7 +4,8 @@
 //! and renders log, preview, help, show, and status state with Ratatui. It also owns
 //! setup, suspension, and restoration of the terminal session, including while
 //! a configured editor owns the terminal. Per-document render caches keep Ratatui
-//! styling local to terminal-visible rows across redraws.
+//! styling local to terminal-visible rows across redraws. Document wrapping keeps
+//! application offsets in source lines and preserves indentation and styles.
 
 use std::io::{self, Stdout, Write};
 use std::time::Duration;
@@ -22,7 +23,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -226,6 +227,15 @@ fn render_with_states(
     status_states: &mut [ListState; 2],
     caches: &mut RenderCaches,
 ) {
+    for cache in [
+        &mut caches.preview,
+        &mut caches.show_diff,
+        &mut caches.staged_diff,
+        &mut caches.unstaged_diff,
+    ] {
+        cache.wrap_lines = app.wrap_lines();
+    }
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(1), Constraint::Length(1)])
@@ -266,7 +276,9 @@ fn render_with_states(
                     paragraph_height(panes[1]),
                 );
                 frame.render_widget(
-                    Paragraph::new(preview)
+                    caches
+                        .preview
+                        .paragraph(preview)
                         .scroll((0, 0))
                         .block(pane_block(" preview ", log.preview_focused())),
                     panes[1],
@@ -402,7 +414,8 @@ fn render_show(
         paragraph_height(panes[1]),
     );
     frame.render_widget(
-        Paragraph::new(diff)
+        cache
+            .paragraph(diff)
             .scroll((0, 0))
             .block(pane_block(" diff ", show.focus() == ShowFocus::Diff)),
         panes[1],
@@ -470,7 +483,8 @@ fn render_status(
         paragraph_height(panes[1]),
     );
     frame.render_widget(
-        Paragraph::new(diff)
+        cache
+            .paragraph(diff)
             .scroll((0, 0))
             .block(pane_block(" diff ", status.focus() == StatusFocus::Diff)),
         panes[1],
@@ -537,7 +551,8 @@ fn render_diff(
         paragraph_height(area),
     );
     frame.render_widget(
-        Paragraph::new(diff)
+        cache
+            .paragraph(diff)
             .scroll((0, 0))
             .block(pane_block(" diff ", true)),
         area,
@@ -566,6 +581,7 @@ struct RenderCaches {
 /// UI-local cache for one independently loaded document and search query.
 #[derive(Default)]
 struct DocumentCache {
+    wrap_lines: bool,
     revision: Option<u64>,
     query: Option<String>,
     lines: Vec<Option<Line<'static>>>,
@@ -574,6 +590,15 @@ struct DocumentCache {
 }
 
 impl DocumentCache {
+    fn paragraph(&self, lines: Vec<Line<'static>>) -> Paragraph<'static> {
+        let paragraph = Paragraph::new(lines);
+        if self.wrap_lines {
+            paragraph.wrap(Wrap { trim: false })
+        } else {
+            paragraph
+        }
+    }
+
     fn visible_lines(
         &mut self,
         source: &[String],
@@ -610,7 +635,14 @@ impl DocumentCache {
                     }
                     owned_line(highlighted_line(&source[index], query))
                 });
-                cropped_styled_line(line, horizontal_offset)
+                cropped_styled_line(
+                    line,
+                    if self.wrap_lines {
+                        0
+                    } else {
+                        horizontal_offset
+                    },
+                )
             })
             .collect()
     }
@@ -1403,6 +1435,92 @@ mod tests {
                 .visible_lines(&source, 2, Some("row"), 41, 0, 0)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn wrap_toggle_renders_long_lines_in_preview_and_all_diff_panes() {
+        for mode in ["preview", "show", "staged", "unstaged"] {
+            for fullscreen in [false, true] {
+                let line = format!("{}TAIL", "x ".repeat(60));
+                let mut show = show_data();
+                show.diff = vec![line.clone()];
+                let (mut app, mut history) = app_with_history(
+                    vec![CommitRecord {
+                        id: "one".into(),
+                        display: "one".into(),
+                    }],
+                    vec![line.clone()],
+                    show,
+                );
+                let file = StatusFile {
+                    display: "M file.rs".into(),
+                    old_path: Some(b"file.rs".to_vec()),
+                    new_path: Some(b"file.rs".to_vec()),
+                };
+                history.status.staged = vec![file.clone()];
+                history.status.unstaged = vec![file];
+                history.status.staged_diff = vec![line.clone()];
+                history.status.unstaged_diff = vec![line];
+                match mode {
+                    "preview" => app.handle_key(Key::Enter, &mut history),
+                    "show" => {
+                        app.handle_key(Key::Char('d'), &mut history);
+                        app.handle_key(Key::Enter, &mut history);
+                    }
+                    _ => {
+                        app.handle_key(Key::Char('s'), &mut history);
+                        if mode == "unstaged" {
+                            app.handle_key(Key::Tab, &mut history);
+                        }
+                        app.handle_key(Key::Enter, &mut history);
+                    }
+                }
+                if fullscreen && mode != "preview" {
+                    app.handle_key(Key::Enter, &mut history);
+                }
+                match app.screen() {
+                    Screen::Show(show) => assert_eq!(show.diff_fullscreen(), fullscreen),
+                    Screen::Status(status) => assert_eq!(status.diff_fullscreen(), fullscreen),
+                    _ => {}
+                }
+                let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
+                let mut log_state = ListState::default();
+                for wrapped in [false, true, false] {
+                    if app.wrap_lines() != wrapped {
+                        app.handle_key(Key::Char('w'), &mut history);
+                    }
+                    terminal
+                        .draw(|frame| render(frame, &app, &mut log_state))
+                        .unwrap();
+                    assert_eq!(
+                        buffer_text(&terminal).contains("TAIL"),
+                        wrapped,
+                        "{mode}, fullscreen={fullscreen}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrapping_ignores_horizontal_crop_and_preserves_styles_and_source_offset() {
+        let source = vec!["skip".into(), "  \x1b[31m界e\u{301} tail\x1b[m".into()];
+        let mut cache = DocumentCache {
+            wrap_lines: true,
+            ..DocumentCache::default()
+        };
+        let lines = cache.visible_lines(&source, 1, Some("tail"), 1, 5, 3);
+        assert_eq!(lines[0].to_string(), "  界e\u{301} tail");
+        assert_eq!(lines[0].spans[1].style.fg, Some(Color::Indexed(1)));
+        assert!(
+            lines[0]
+                .spans
+                .iter()
+                .any(|span| span.style.bg == Some(Color::Yellow))
+        );
+        cache.wrap_lines = false;
+        let lines = cache.visible_lines(&source, 1, Some("tail"), 1, 5, 3);
+        assert_eq!(lines[0].to_string(), " tail");
     }
 
     #[test]

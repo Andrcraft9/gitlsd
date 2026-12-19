@@ -53,6 +53,7 @@ pub fn snapshot(app: &App) -> String {
     writeln!(output, "screen={screen}").unwrap();
     let log = app.log_state();
     writeln!(output, "running={}", app.is_running()).unwrap();
+    writeln!(output, "wrap={}", app.wrap_lines()).unwrap();
     if let Some(request) = app.editor_request() {
         writeln!(output, "editor.directory={}", request.directory().display()).unwrap();
         let command = request
@@ -343,6 +344,35 @@ mod tests {
         let error = run_script(&mut app, &mut Empty, "not-a-key").unwrap_err();
         assert!(error.contains("script key 1"));
         assert!(error.contains("unknown key"));
+    }
+
+    #[test]
+    fn wrap_binding_toggles_and_can_be_rebound() {
+        let mut app = App::new(Config::default());
+        assert!(snapshot(&app).contains("wrap=false\n"));
+        assert!(
+            run_script(&mut app, &mut Empty, "w")
+                .unwrap()
+                .contains("wrap=true\n")
+        );
+        assert!(
+            run_script(&mut app, &mut Empty, "w")
+                .unwrap()
+                .contains("wrap=false\n")
+        );
+
+        let config = Config::parse("bind x toggle-wrap\n", Path::new("debug.conf")).unwrap();
+        assert!(
+            config
+                .help_lines()
+                .contains(&"binding.x=toggle-wrap".into())
+        );
+        let mut app = App::new(config);
+        assert!(
+            run_script(&mut app, &mut Empty, "x")
+                .unwrap()
+                .contains("wrap=true\n")
+        );
     }
 
     #[test]

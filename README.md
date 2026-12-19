@@ -39,6 +39,7 @@ gitlsd feature/topic
 | `u` | Stage or unstage selected chunk (diff focus) or file (explorer focus) in status mode |
 | `r` | Refresh the current view (log and show reset selection and scroll position) |
 | `R` | Revert selected chunk (diff focus) or file (explorer focus) in status mode (unstaged from index, staged from HEAD; remove untracked files) |
+| `w` | Toggle line wrapping in preview and diff panes |
 | `e` | Open the selected show or status file in the editor, keeping the view position |
 | Enter | Open selection; expand a focused diff full screen |
 

@@ -514,6 +514,7 @@ pub struct App {
     input: InputMode,
     status: String,
     running: bool,
+    wrap_lines: bool,
     horizontal_viewport_width: usize,
     editor_request: Option<EditorRequest>,
 }
@@ -528,6 +529,7 @@ impl App {
             input: InputMode::Normal,
             status: String::new(),
             running: true,
+            wrap_lines: false,
             horizontal_viewport_width: 1,
             editor_request: None,
         }
@@ -657,6 +659,12 @@ impl App {
     #[must_use]
     pub fn editor_request(&self) -> Option<&EditorRequest> {
         self.editor_request.as_ref()
+    }
+
+    /// Whether preview and diff documents wrap to the pane width.
+    #[must_use]
+    pub fn wrap_lines(&self) -> bool {
+        self.wrap_lines
     }
 
     pub fn take_editor_request(&mut self) -> Option<EditorRequest> {
@@ -1023,6 +1031,7 @@ impl App {
                 self.status = "Showing effective configuration".into();
             }
             GlobalAction::OpenEditor => self.request_editor(source),
+            GlobalAction::ToggleWrap => self.wrap_lines = !self.wrap_lines,
             GlobalAction::Refresh => self.refresh(source),
             GlobalAction::Back => {
                 if self.clear_active_search() {
