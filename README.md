@@ -25,6 +25,7 @@ gitlsd feature/topic
 | `}`, `{` | Next or previous file in the focused show or status diff |
 | Page Down, Page Up | Move down or up ten rows |
 | Right, Left | Scroll horizontally |
+| Shift+Right, Shift+Left | Scroll horizontally fast |
 | Home, End | Jump to the start or end |
 | `/` | Search |
 | `n`, `N` | Next or previous match |

@@ -1526,7 +1526,7 @@ fn chunk_navigation_in_show_and_both_status_groups() {
                 assert!(
                     output.contains(&format!(
                         "{mode}.diff.horizontal-offset={}\n",
-                        if fullscreen { 40 } else { 1 }
+                        if fullscreen { 10 } else { 1 }
                     )),
                     "{output}"
                 );
