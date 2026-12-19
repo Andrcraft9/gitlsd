@@ -15,6 +15,7 @@ pub struct EditorRequest {
 }
 
 impl EditorRequest {
+    #[must_use]
     pub fn new(command: &[String], directory: PathBuf, file: &Path, line: Option<usize>) -> Self {
         let line = line.unwrap_or(1).to_string();
         let command = command
@@ -24,14 +25,21 @@ impl EditorRequest {
         Self { directory, command }
     }
 
+    #[must_use]
     pub fn directory(&self) -> &Path {
         &self.directory
     }
 
+    #[must_use]
     pub fn command(&self) -> &[OsString] {
         &self.command
     }
 
+    /// Run the configured editor in the repository root.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command is empty, cannot be launched, or exits unsuccessfully.
     pub fn run(&self) -> Result<(), String> {
         let Some((executable, arguments)) = self.command.split_first() else {
             return Err("editor command is empty".into());

@@ -30,6 +30,7 @@ pub enum Screen {
 }
 
 impl Screen {
+    #[must_use]
     pub fn help(&self) -> Option<&HelpState> {
         match self {
             Self::Help(state) => Some(state),
@@ -44,6 +45,7 @@ impl Screen {
         }
     }
 
+    #[must_use]
     pub fn show(&self) -> Option<&ShowState> {
         match self {
             Self::Show(state) => Some(state),
@@ -58,6 +60,7 @@ impl Screen {
         }
     }
 
+    #[must_use]
     pub fn status(&self) -> Option<&StatusState> {
         match self {
             Self::Status(state) => Some(state),
@@ -250,94 +253,116 @@ impl Default for LogState {
 }
 
 impl LogState {
+    #[must_use]
     pub fn records(&self) -> &[CommitRecord] {
         &self.records
     }
 
+    #[must_use]
     pub fn selected(&self) -> usize {
         self.selected
     }
 
+    #[must_use]
     pub fn log_horizontal_offset(&self) -> usize {
         self.log_horizontal_offset
     }
 
+    #[must_use]
     pub fn preview_visible(&self) -> bool {
         self.preview_visible
     }
 
+    #[must_use]
     pub fn preview_focused(&self) -> bool {
         self.preview_focused
     }
 
+    #[must_use]
     pub fn preview_lines(&self) -> &[String] {
         &self.preview_lines
     }
 
+    #[must_use]
     pub fn preview_offset(&self) -> usize {
         self.preview_offset
     }
 
+    #[must_use]
     pub fn preview_horizontal_offset(&self) -> usize {
         self.preview_horizontal_offset
     }
 
+    #[must_use]
     pub fn preview_revision(&self) -> u64 {
         self.preview_revision
     }
 }
 
 impl HelpState {
+    #[must_use]
     pub fn offset(&self) -> usize {
         self.offset
     }
 
+    #[must_use]
     pub fn horizontal_offset(&self) -> usize {
         self.horizontal_offset
     }
 }
 
 impl ShowState {
+    #[must_use]
     pub fn focus(&self) -> ShowFocus {
         self.show_focus
     }
 
+    #[must_use]
     pub fn diff_fullscreen(&self) -> bool {
         self.show_diff_fullscreen
     }
 
+    #[must_use]
     pub fn metadata(&self) -> &[String] {
         &self.show_metadata
     }
 
+    #[must_use]
     pub fn files(&self) -> &[ChangedFile] {
         &self.show_files
     }
 
+    #[must_use]
     pub fn diff_lines(&self) -> &[String] {
         &self.show_diff_lines
     }
 
+    #[must_use]
     pub fn selected(&self) -> Option<usize> {
         self.show_selected
     }
 
+    #[must_use]
     pub fn explorer_offset(&self) -> usize {
         self.show_explorer_offset
     }
 
+    #[must_use]
     pub fn explorer_horizontal_offset(&self) -> usize {
         self.show_explorer_horizontal_offset
     }
 
+    #[must_use]
     pub fn diff_offset(&self) -> usize {
         self.show_diff_offset
     }
 
+    #[must_use]
     pub fn diff_horizontal_offset(&self) -> usize {
         self.show_diff_horizontal_offset
     }
 
+    #[must_use]
     pub fn diff_revision(&self) -> u64 {
         self.show_diff_revision
     }
@@ -366,34 +391,42 @@ impl StatusState {
         }
     }
 
+    #[must_use]
     pub fn focus(&self) -> StatusFocus {
         self.status_focus
     }
 
+    #[must_use]
     pub fn diff_fullscreen(&self) -> bool {
         self.status_diff_fullscreen
     }
 
+    #[must_use]
     pub fn group(&self) -> StatusGroup {
         self.active_group
     }
 
+    #[must_use]
     pub fn staged(&self) -> &[StatusFile] {
         &self.staged
     }
 
+    #[must_use]
     pub fn unstaged(&self) -> &[StatusFile] {
         &self.unstaged
     }
 
+    #[must_use]
     pub fn staged_diff(&self) -> &[String] {
         &self.staged_diff
     }
 
+    #[must_use]
     pub fn unstaged_diff(&self) -> &[String] {
         &self.unstaged_diff
     }
 
+    #[must_use]
     pub fn selected(&self) -> Option<usize> {
         match self.active_group {
             StatusGroup::Staged => self.staged_selected,
@@ -401,14 +434,17 @@ impl StatusState {
         }
     }
 
+    #[must_use]
     pub fn staged_selected(&self) -> Option<usize> {
         self.staged_selected
     }
 
+    #[must_use]
     pub fn unstaged_selected(&self) -> Option<usize> {
         self.unstaged_selected
     }
 
+    #[must_use]
     pub fn explorer_offset(&self) -> usize {
         match self.active_group {
             StatusGroup::Staged => self.staged_explorer_offset,
@@ -416,18 +452,22 @@ impl StatusState {
         }
     }
 
+    #[must_use]
     pub fn staged_explorer_offset(&self) -> usize {
         self.staged_explorer_offset
     }
 
+    #[must_use]
     pub fn unstaged_explorer_offset(&self) -> usize {
         self.unstaged_explorer_offset
     }
 
+    #[must_use]
     pub fn explorer_horizontal_offset(&self) -> usize {
         self.explorer_horizontal_offset
     }
 
+    #[must_use]
     pub fn diff_offset(&self) -> usize {
         match self.active_group {
             StatusGroup::Staged => self.staged_diff_offset,
@@ -435,6 +475,7 @@ impl StatusState {
         }
     }
 
+    #[must_use]
     pub fn diff_horizontal_offset(&self) -> usize {
         match self.active_group {
             StatusGroup::Staged => self.staged_diff_horizontal_offset,
@@ -442,6 +483,7 @@ impl StatusState {
         }
     }
 
+    #[must_use]
     pub fn diff_revision(&self) -> u64 {
         match self.active_group {
             StatusGroup::Staged => self.staged_diff_revision,
@@ -456,6 +498,7 @@ impl StatusState {
         }
     }
 
+    #[must_use]
     pub fn diff_lines(&self) -> &[String] {
         match self.active_group {
             StatusGroup::Staged => &self.staged_diff,
@@ -476,6 +519,7 @@ pub struct App {
 }
 
 impl App {
+    #[must_use]
     pub fn new(config: Config) -> Self {
         Self {
             config,
@@ -489,6 +533,11 @@ impl App {
         }
     }
 
+    /// Load the initial history and preview.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if history cannot be loaded, except for an unborn repository.
     pub fn initialize(&mut self, source: &mut impl HistorySource) -> Result<(), GitError> {
         match self.fetch_more(source) {
             Ok(()) => {}
@@ -543,40 +592,20 @@ impl App {
                         && self.selected_record().is_some()
                     {
                         self.log.preview_focused = true;
-                    } else if matches!(
-                        self.screen,
-                        Screen::Show(ShowState {
-                            show_focus: ShowFocus::Explorer,
-                            ..
-                        })
-                    ) {
-                        self.focus_show_diff();
-                    } else if matches!(
-                        self.screen,
-                        Screen::Show(ShowState {
-                            show_focus: ShowFocus::Diff,
-                            show_diff_fullscreen: false,
-                            ..
-                        })
-                    ) {
-                        self.screen.show_mut().unwrap().show_diff_fullscreen = true;
-                    } else if matches!(
-                        self.screen,
-                        Screen::Status(StatusState {
-                            status_focus: StatusFocus::Explorer,
-                            ..
-                        })
-                    ) {
-                        self.focus_status_diff();
-                    } else if matches!(
-                        self.screen,
-                        Screen::Status(StatusState {
-                            status_focus: StatusFocus::Diff,
-                            status_diff_fullscreen: false,
-                            ..
-                        })
-                    ) {
-                        self.screen.status_mut().unwrap().status_diff_fullscreen = true;
+                    } else {
+                        match &mut self.screen {
+                            Screen::Show(show) if show.show_focus == ShowFocus::Explorer => {
+                                self.focus_show_diff();
+                            }
+                            Screen::Show(show) => show.show_diff_fullscreen = true,
+                            Screen::Status(status)
+                                if status.status_focus == StatusFocus::Explorer =>
+                            {
+                                self.focus_status_diff();
+                            }
+                            Screen::Status(status) => status.status_diff_fullscreen = true,
+                            _ => {}
+                        }
                     }
                     return;
                 }
@@ -591,22 +620,27 @@ impl App {
         self.horizontal_viewport_width = width.max(1);
     }
 
+    #[must_use]
     pub fn log_state(&self) -> &LogState {
         &self.log
     }
 
+    #[must_use]
     pub fn screen(&self) -> &Screen {
         &self.screen
     }
 
+    #[must_use]
     pub fn status(&self) -> &str {
         &self.status
     }
 
+    #[must_use]
     pub fn is_running(&self) -> bool {
         self.running
     }
 
+    #[must_use]
     pub fn split_ratio(&self) -> (u16, u16) {
         match self.screen() {
             Screen::Log | Screen::Help(_) => self.config.log_split_ratio,
@@ -615,10 +649,12 @@ impl App {
         }
     }
 
+    #[must_use]
     pub fn help_lines(&self) -> Vec<String> {
         self.config.help_lines()
     }
 
+    #[must_use]
     pub fn editor_request(&self) -> Option<&EditorRequest> {
         self.editor_request.as_ref()
     }
@@ -650,23 +686,24 @@ impl App {
             match source.load_status() {
                 Ok(data) => {
                     self.replace_status_data(data);
-                    let status = self.screen.status_mut().unwrap();
-                    status.staged_diff_offset = restored_diff_offset(
-                        &status.staged_patch_index,
-                        status.staged_selected,
-                        offsets.0,
-                        starts.0,
-                        status.staged_diff.len(),
-                    );
-                    status.unstaged_diff_offset = restored_diff_offset(
-                        &status.unstaged_patch_index,
-                        status.unstaged_selected,
-                        offsets.1,
-                        starts.1,
-                        status.unstaged_diff.len(),
-                    );
-                    status.staged_diff_horizontal_offset = offsets.2;
-                    status.unstaged_diff_horizontal_offset = offsets.3;
+                    if let Some(status) = self.screen.status_mut() {
+                        status.staged_diff_offset = restored_diff_offset(
+                            &status.staged_patch_index,
+                            status.staged_selected,
+                            offsets.0,
+                            starts.0,
+                            status.staged_diff.len(),
+                        );
+                        status.unstaged_diff_offset = restored_diff_offset(
+                            &status.unstaged_patch_index,
+                            status.unstaged_selected,
+                            offsets.1,
+                            starts.1,
+                            status.unstaged_diff.len(),
+                        );
+                        status.staged_diff_horizontal_offset = offsets.2;
+                        status.unstaged_diff_horizontal_offset = offsets.3;
+                    }
                     self.status.clear();
                 }
                 Err(error) => {
@@ -997,7 +1034,8 @@ impl App {
                         self.log.preview_focused = false;
                         self.input = InputMode::Normal;
                     }
-                    ActivePane::Show(ShowFocus::Explorer) => {
+                    ActivePane::Show(ShowFocus::Explorer)
+                    | ActivePane::Status(StatusFocus::Explorer) => {
                         self.screen = Screen::Log;
                         self.input = InputMode::Normal;
                         self.status.clear();
@@ -1007,11 +1045,6 @@ impl App {
                         show.show_diff_fullscreen = false;
                         show.show_focus = ShowFocus::Explorer;
                         self.input = InputMode::Normal;
-                    }
-                    ActivePane::Status(StatusFocus::Explorer) => {
-                        self.screen = Screen::Log;
-                        self.input = InputMode::Normal;
-                        self.status.clear();
                     }
                     ActivePane::Status(StatusFocus::Diff) => {
                         let status = self.screen.status_mut().unwrap();
@@ -1489,24 +1522,21 @@ impl App {
             StatusGroup::Staged => status.staged_patch_index.offset_for(selected),
             StatusGroup::Unstaged => status.unstaged_patch_index.offset_for(selected),
         });
-        match offset {
-            Some(offset) => {
-                match status.active_group {
-                    StatusGroup::Staged => status.staged_diff_offset = offset,
-                    StatusGroup::Unstaged => status.unstaged_diff_offset = offset,
-                }
-                self.status.clear();
+        if let Some(offset) = offset {
+            match status.active_group {
+                StatusGroup::Staged => status.staged_diff_offset = offset,
+                StatusGroup::Unstaged => status.unstaged_diff_offset = offset,
             }
-            None => {
-                match status.active_group {
-                    StatusGroup::Staged => status.staged_diff_offset = 0,
-                    StatusGroup::Unstaged => status.unstaged_diff_offset = 0,
-                }
-                self.status = format!(
-                    "Patch location unavailable for {}",
-                    crate::git::safe_text(&file.display, false)
-                );
+            self.status.clear();
+        } else {
+            match status.active_group {
+                StatusGroup::Staged => status.staged_diff_offset = 0,
+                StatusGroup::Unstaged => status.unstaged_diff_offset = 0,
             }
+            self.status = format!(
+                "Patch location unavailable for {}",
+                crate::git::safe_text(&file.display, false)
+            );
         }
     }
 
@@ -1823,7 +1853,7 @@ impl App {
                     .iter()
                     .any(|record| matches_record(record, &query_lower)) =>
             {
-                self.status = if forward { "(END)" } else { "(TOP)" }.into()
+                self.status = if forward { "(END)" } else { "(TOP)" }.into();
             }
             None => self.status = format!("No match for `{query}`"),
         }
@@ -2126,10 +2156,12 @@ impl App {
         }
     }
 
+    #[must_use]
     pub fn selected_record(&self) -> Option<&CommitRecord> {
         self.log.records.get(self.log.selected)
     }
 
+    #[must_use]
     pub fn input_label(&self) -> Option<String> {
         match &self.input {
             InputMode::Normal => None,
@@ -2138,20 +2170,24 @@ impl App {
         }
     }
 
+    #[must_use]
     pub fn log_search_query(&self) -> Option<&str> {
         self.log.last_search.as_deref()
     }
 
+    #[must_use]
     pub fn preview_search_query(&self) -> Option<&str> {
         self.log.last_preview_search.as_deref()
     }
 
+    #[must_use]
     pub fn show_search_query(&self) -> Option<&str> {
         self.screen
             .show()
             .and_then(|show| show.last_show_search.as_deref())
     }
 
+    #[must_use]
     pub fn status_search_query(&self) -> Option<&str> {
         self.screen
             .status()
@@ -2254,7 +2290,7 @@ mod tests {
                 },
             ],
             diff: vec![
-                "".into(),
+                String::new(),
                 "diff --git a/one.rs b/one.rs".into(),
                 "@@ -1 +1 @@".into(),
                 "needle".into(),
@@ -2738,7 +2774,7 @@ mod tests {
             };
             app.initialize(&mut history).unwrap();
             app.input = InputMode::Search("query".into());
-            app.handle_key(key.clone(), &mut history);
+            app.handle_key(key, &mut history);
             assert!(!app.running);
 
             let mut app = App::new(config.clone());
@@ -3316,17 +3352,17 @@ mod tests {
             app.initialize(&mut history).unwrap();
 
             app.handle_key(Key::Enter, &mut history);
-            app.handle_key(key.clone(), &mut history);
+            app.handle_key(key, &mut history);
             assert!(!app.log.preview_focused);
             assert!(app.running);
 
             app.dispatch(Action::Show(ShowAction::Open), &mut history);
             app.handle_key(Key::Enter, &mut history);
-            app.handle_key(key.clone(), &mut history);
+            app.handle_key(key, &mut history);
             assert_eq!(app.screen.show().unwrap().show_focus, ShowFocus::Explorer);
             assert!(app.running);
 
-            app.handle_key(key.clone(), &mut history);
+            app.handle_key(key, &mut history);
             assert_eq!(app.screen, Screen::Log);
             assert!(app.running);
 
@@ -3889,33 +3925,51 @@ mod tests {
         }
     }
 
+    struct EditorStatusHistory {
+        data: StatusData,
+        mutations: usize,
+    }
+    impl HistorySource for EditorStatusHistory {
+        fn load(&mut self, _: usize, _: usize) -> Result<Vec<CommitRecord>, GitError> {
+            Ok(Vec::new())
+        }
+        fn load_status(&mut self) -> Result<StatusData, GitError> {
+            Ok(self.data.clone())
+        }
+        fn mutate_chunk(
+            &mut self,
+            _: bool,
+            _: bool,
+            file: &StatusFile,
+            chunk: usize,
+            count: usize,
+        ) -> Result<(), GitError> {
+            assert_eq!(file.new_path.as_deref(), Some(b"two.rs".as_slice()));
+            assert_eq!((chunk, count), (0, 1));
+            self.mutations += 1;
+            Ok(())
+        }
+    }
+
+    fn assert_status_patch_offsets(status: &StatusState, offset: usize) {
+        assert_eq!(
+            (status.staged_diff_offset, status.unstaged_diff_offset),
+            (offset, offset)
+        );
+        assert_eq!(
+            status.staged_patch_index.file_at(status.staged_diff_offset),
+            Some(1)
+        );
+        assert_eq!(
+            status
+                .unstaged_patch_index
+                .file_at(status.unstaged_diff_offset),
+            Some(1)
+        );
+    }
+
     #[test]
     fn editor_return_keeps_selected_file_when_patches_move_or_shrink() {
-        struct StatusHistory {
-            data: StatusData,
-            mutations: usize,
-        }
-        impl HistorySource for StatusHistory {
-            fn load(&mut self, _: usize, _: usize) -> Result<Vec<CommitRecord>, GitError> {
-                Ok(Vec::new())
-            }
-            fn load_status(&mut self) -> Result<StatusData, GitError> {
-                Ok(self.data.clone())
-            }
-            fn mutate_chunk(
-                &mut self,
-                _: bool,
-                _: bool,
-                file: &StatusFile,
-                chunk: usize,
-                count: usize,
-            ) -> Result<(), GitError> {
-                assert_eq!(file.new_path.as_deref(), Some(b"two.rs".as_slice()));
-                assert_eq!((chunk, count), (0, 1));
-                self.mutations += 1;
-                Ok(())
-            }
-        }
         let files = ["one.rs", "two.rs", "three.rs"]
             .map(|path| StatusFile {
                 display: format!("MM {path}"),
@@ -3938,7 +3992,7 @@ mod tests {
         .map(str::to_owned)
         .to_vec();
         for group in [StatusGroup::Staged, StatusGroup::Unstaged] {
-            let mut history = StatusHistory {
+            let mut history = EditorStatusHistory {
                 data: StatusData {
                     staged: files.clone(),
                     unstaged: files.clone(),
@@ -3969,20 +4023,7 @@ mod tests {
             }
             app.finish_editor(Ok(()), &mut history);
             let status = app.screen.status().unwrap();
-            assert_eq!(
-                (status.staged_diff_offset, status.unstaged_diff_offset),
-                (10, 10)
-            );
-            assert_eq!(
-                status.staged_patch_index.file_at(status.staged_diff_offset),
-                Some(1)
-            );
-            assert_eq!(
-                status
-                    .unstaged_patch_index
-                    .file_at(status.unstaged_diff_offset),
-                Some(1)
-            );
+            assert_status_patch_offsets(status, 10);
             // Shrinking the selected patch clamps to its last row, before the next file.
             for lines in [
                 &mut history.data.staged_diff,
@@ -3992,22 +4033,9 @@ mod tests {
             }
             app.finish_editor(Ok(()), &mut history);
             let status = app.screen.status().unwrap();
-            assert_eq!(
-                (status.staged_diff_offset, status.unstaged_diff_offset),
-                (8, 8)
-            );
+            assert_status_patch_offsets(status, 8);
             assert_eq!(status.staged_selected, Some(1));
             assert_eq!(status.unstaged_selected, Some(1));
-            assert_eq!(
-                status.staged_patch_index.file_at(status.staged_diff_offset),
-                Some(1)
-            );
-            assert_eq!(
-                status
-                    .unstaged_patch_index
-                    .file_at(status.unstaged_diff_offset),
-                Some(1)
-            );
             app.dispatch(Action::Status(StatusAction::ToggleStage), &mut history);
             assert_eq!(history.mutations, 1);
             // If the selected header disappears, never mutate the patch at a

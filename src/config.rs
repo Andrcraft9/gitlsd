@@ -106,6 +106,7 @@ impl Action {
         Self::Status(StatusAction::Revert),
     ];
 
+    #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Navigation(action) => action.name(),
@@ -198,7 +199,7 @@ impl FromStr for Action {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Key {
     Char(char),
     Up,
@@ -219,6 +220,7 @@ pub enum Key {
 }
 
 impl Key {
+    #[must_use]
     pub fn display(&self) -> String {
         match self {
             Self::Char(' ') => "space".into(),
@@ -460,12 +462,22 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl Config {
+    /// Create the default configuration without overwriting an existing file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if HOME is unset or the directory or file cannot be written.
     pub fn create_default() -> Result<CreateDefaultConfig, ConfigError> {
-        Self::create(Self::default())
+        Self::create(&Self::default())
     }
 
+    /// Create the delta and VS Code configuration without overwriting an existing file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if HOME is unset or the directory or file cannot be written.
     pub fn create_delta() -> Result<CreateDefaultConfig, ConfigError> {
-        Self::create(Self::delta())
+        Self::create(&Self::delta())
     }
 
     fn delta() -> Self {
@@ -512,7 +524,7 @@ impl Config {
         }
     }
 
-    fn create(config: Self) -> Result<CreateDefaultConfig, ConfigError> {
+    fn create(config: &Self) -> Result<CreateDefaultConfig, ConfigError> {
         let path = default_path().ok_or_else(|| {
             ConfigError::new(
                 "configuration",
@@ -543,6 +555,11 @@ impl Config {
         Ok(CreateDefaultConfig::Created(path))
     }
 
+    /// Load an explicit configuration or discover the default configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selected file cannot be read or contains invalid configuration.
     pub fn load(explicit: Option<&Path>) -> Result<Self, ConfigError> {
         let path = match explicit {
             Some(path) => Some(path.to_path_buf()),
@@ -570,6 +587,11 @@ impl Config {
         Self::parse(&contents, path)
     }
 
+    /// Parse configuration text, using `source` in diagnostic locations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid syntax, settings, commands, or key bindings.
     pub fn parse(contents: &str, source: &Path) -> Result<Self, ConfigError> {
         let mut config = Self {
             source: Some(source.to_path_buf()),
@@ -659,7 +681,7 @@ impl Config {
                 self.show_command = values.to_vec();
             }
             "diff-filter" => {
-                if values.first().is_some_and(|value| value.is_empty())
+                if values.first().is_some_and(String::is_empty)
                     || values.iter().any(|value| value.contains('\0'))
                 {
                     return Err(ConfigError::new(
@@ -670,79 +692,10 @@ impl Config {
                 self.diff_filter = (!values.is_empty()).then(|| values.to_vec());
             }
             name if name.starts_with("diff-filter-") => {
-                if values
-                    .iter()
-                    .any(|value| value.chars().any(char::is_control))
-                {
-                    return Err(ConfigError::new(
-                        location,
-                        "diff recognition settings cannot contain control characters",
-                    ));
-                }
-                let name = &name["diff-filter-".len()..];
-                if name == "line-separators" {
-                    if values.len() != 2
-                        || values.iter().any(String::is_empty)
-                        || values[0] == values[1]
-                    {
-                        return Err(ConfigError::new(
-                            location,
-                            "line-separators requires two nonempty, distinct strings",
-                        ));
-                    }
-                    self.diff_presentation.line_separators =
-                        Some([values[0].clone(), values[1].clone()]);
-                } else {
-                    if values.len() != 1 {
-                        return Err(ConfigError::new(
-                            location,
-                            "diff recognition setting requires one string (which may be empty)",
-                        ));
-                    }
-                    let value = values[0].clone();
-                    match name {
-                        "file-added-label" => self.diff_presentation.file_added_label = Some(value),
-                        "file-modified-label" => {
-                            self.diff_presentation.file_modified_label = Some(value)
-                        }
-                        "file-removed-label" => {
-                            self.diff_presentation.file_removed_label = Some(value)
-                        }
-                        "file-renamed-label" => {
-                            self.diff_presentation.file_renamed_label = Some(value)
-                        }
-                        "file-copied-label" => {
-                            self.diff_presentation.file_copied_label = Some(value)
-                        }
-                        "hunk-label" => self.diff_presentation.hunk_label = Some(value),
-                        "decoration-chars" => self.diff_presentation.decoration_chars = value,
-                        _ => {
-                            return Err(ConfigError::new(
-                                location,
-                                format!("unknown setting `diff-filter-{name}`"),
-                            ));
-                        }
-                    }
-                }
+                self.parse_diff_presentation(name, values, location)?;
             }
             "editor" => {
-                if values.first().is_none_or(String::is_empty)
-                    || values.iter().any(|value| value.contains('\0'))
-                {
-                    return Err(ConfigError::new(
-                        location,
-                        "editor requires a nonempty executable and arguments without NUL bytes",
-                    ));
-                }
-                if !values.iter().any(|value| editor_placeholder(value, "file"))
-                    || !values.iter().any(|value| editor_placeholder(value, "line"))
-                {
-                    return Err(ConfigError::new(
-                        location,
-                        "editor requires both file and line placeholders",
-                    ));
-                }
-                self.editor_command = values.to_vec();
+                self.parse_editor(values, location)?;
             }
             "status-diff" => {
                 validate_status_diff(values, location)?;
@@ -753,6 +706,86 @@ impl Config {
                     location,
                     format!("unknown setting `{name}`"),
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_editor(&mut self, values: &[String], location: &str) -> Result<(), ConfigError> {
+        if values.first().is_none_or(String::is_empty)
+            || values.iter().any(|value| value.contains('\0'))
+        {
+            return Err(ConfigError::new(
+                location,
+                "editor requires a nonempty executable and arguments without NUL bytes",
+            ));
+        }
+        if !values.iter().any(|value| editor_placeholder(value, "file"))
+            || !values.iter().any(|value| editor_placeholder(value, "line"))
+        {
+            return Err(ConfigError::new(
+                location,
+                "editor requires both file and line placeholders",
+            ));
+        }
+        self.editor_command = values.to_vec();
+        Ok(())
+    }
+
+    fn parse_diff_presentation(
+        &mut self,
+        name: &str,
+        values: &[String],
+        location: &str,
+    ) -> Result<(), ConfigError> {
+        if values
+            .iter()
+            .any(|value| value.chars().any(char::is_control))
+        {
+            return Err(ConfigError::new(
+                location,
+                "diff recognition settings cannot contain control characters",
+            ));
+        }
+        let name = &name["diff-filter-".len()..];
+        if name == "line-separators" {
+            if values.len() != 2 || values.iter().any(String::is_empty) || values[0] == values[1] {
+                return Err(ConfigError::new(
+                    location,
+                    "line-separators requires two nonempty, distinct strings",
+                ));
+            }
+            self.diff_presentation.line_separators = Some([values[0].clone(), values[1].clone()]);
+        } else {
+            if values.len() != 1 {
+                return Err(ConfigError::new(
+                    location,
+                    "diff recognition setting requires one string (which may be empty)",
+                ));
+            }
+            let value = values[0].clone();
+            match name {
+                "file-added-label" => self.diff_presentation.file_added_label = Some(value),
+                "file-modified-label" => {
+                    self.diff_presentation.file_modified_label = Some(value);
+                }
+                "file-removed-label" => {
+                    self.diff_presentation.file_removed_label = Some(value);
+                }
+                "file-renamed-label" => {
+                    self.diff_presentation.file_renamed_label = Some(value);
+                }
+                "file-copied-label" => {
+                    self.diff_presentation.file_copied_label = Some(value);
+                }
+                "hunk-label" => self.diff_presentation.hunk_label = Some(value),
+                "decoration-chars" => self.diff_presentation.decoration_chars = value,
+                _ => {
+                    return Err(ConfigError::new(
+                        location,
+                        format!("unknown setting `diff-filter-{name}`"),
+                    ));
+                }
             }
         }
         Ok(())
@@ -782,10 +815,12 @@ impl Config {
         Ok(())
     }
 
+    #[must_use]
     pub fn action_for(&self, key: &Key) -> Option<Action> {
         self.bindings.get(key).copied()
     }
 
+    #[must_use]
     pub fn help_lines(&self) -> Vec<String> {
         let mut lines = vec![
             format!(
@@ -1028,37 +1063,42 @@ fn validate_log(arguments: &[String]) -> Result<(), String> {
             let format = if let Some((_, value)) = argument.split_once('=') {
                 value
             } else {
-                arguments.next().map(String::as_str).unwrap_or("")
+                arguments.next().map_or("", String::as_str)
             };
-            let format = format
-                .strip_prefix("format:")
-                .or_else(|| format.strip_prefix("tformat:"))
-                .unwrap_or(format);
-            let checked = format
-                .replace("%%", "")
-                .replace("% ", "%")
-                .replace("%-", "%");
-            let lower = checked.to_lowercase();
-            if matches!(
-                format,
-                "short" | "medium" | "full" | "fuller" | "email" | "mboxrd" | "raw"
-            ) || ["%n", "%b", "%B", "%N", "%GG", "%+", "%w("]
-                .iter()
-                .any(|token| checked.contains(token))
-                || lower.contains("%x0a")
-                || lower.contains("%x0d")
-                || lower.contains("%x00")
-                || format.contains(['\n', '\r'])
-            {
-                return Err(format!(
-                    "incompatible format `{format}`; use `--oneline` or a one-line format such as `--format=%h %s`"
-                ));
-            }
+            validate_log_format(format)?;
             one_line = true;
         }
     }
     if !one_line {
         return Err("multiline default format is incompatible; add `--oneline` or a one-line `--format` to `set log git log <options>`".into());
+    }
+    Ok(())
+}
+
+fn validate_log_format(format: &str) -> Result<(), String> {
+    let format = format
+        .strip_prefix("format:")
+        .or_else(|| format.strip_prefix("tformat:"))
+        .unwrap_or(format);
+    let checked = format
+        .replace("%%", "")
+        .replace("% ", "%")
+        .replace("%-", "%");
+    let lower = checked.to_lowercase();
+    if matches!(
+        format,
+        "short" | "medium" | "full" | "fuller" | "email" | "mboxrd" | "raw"
+    ) || ["%n", "%b", "%B", "%N", "%GG", "%+", "%w("]
+        .iter()
+        .any(|token| checked.contains(token))
+        || lower.contains("%x0a")
+        || lower.contains("%x0d")
+        || lower.contains("%x00")
+        || format.contains(['\n', '\r'])
+    {
+        return Err(format!(
+            "incompatible format `{format}`; use `--oneline` or a one-line format such as `--format=%h %s`"
+        ));
     }
     Ok(())
 }

@@ -41,6 +41,7 @@ pub struct ChangedFile {
 }
 
 impl ChangedFile {
+    #[must_use]
     pub fn worktree_path(&self) -> Option<&Path> {
         self.new_path.as_deref()
     }
@@ -75,6 +76,7 @@ impl StatusFile {
         self.display.starts_with("?? ")
     }
 
+    #[must_use]
     pub fn worktree_path(&self) -> Option<PathBuf> {
         self.new_path
             .as_deref()
@@ -105,6 +107,7 @@ pub struct PatchIndex {
 }
 
 impl PatchIndex {
+    #[must_use]
     pub fn for_changed_files(
         lines: &[String],
         files: &[ChangedFile],
@@ -113,6 +116,7 @@ impl PatchIndex {
         Self::build(lines, files, presentation)
     }
 
+    #[must_use]
     pub fn for_status_files(
         lines: &[String],
         files: &[StatusFile],
@@ -135,11 +139,13 @@ impl PatchIndex {
         Self::build(lines, &files, presentation)
     }
 
+    #[must_use]
     pub fn offset_for(&self, file_index: usize) -> Option<usize> {
         self.file_to_line.get(file_index).copied().flatten()
     }
 
     /// Restore a relative row while keeping it within the selected file's patch.
+    #[must_use]
     pub fn offset_within_file(
         &self,
         file_index: usize,
@@ -159,6 +165,7 @@ impl PatchIndex {
         )
     }
 
+    #[must_use]
     pub fn file_at(&self, offset: usize) -> Option<usize> {
         let end = self
             .patch_starts
@@ -168,12 +175,14 @@ impl PatchIndex {
             .map(|(_, file_index)| *file_index)
     }
 
+    #[must_use]
     pub fn next_chunk(&self, offset: usize) -> Option<usize> {
         self.chunk_starts
             .get(self.chunk_starts.partition_point(|row| *row <= offset))
             .copied()
     }
 
+    #[must_use]
     pub fn previous_chunk(&self, offset: usize) -> Option<usize> {
         self.chunk_starts
             .partition_point(|row| *row < offset)
@@ -182,6 +191,7 @@ impl PatchIndex {
     }
 
     /// The chunk containing the offset, or the first chunk below a file header.
+    #[must_use]
     pub fn selected_chunk(&self, offset: usize) -> Option<(usize, usize)> {
         let file = self.file_at(offset)?;
         let chunks = self
@@ -508,28 +518,69 @@ fn path_variants(path: &str) -> impl Iterator<Item = &str> {
 }
 
 pub trait HistorySource {
+    /// Load a page of history with stable commit identities.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Git fails, the repository is unborn, or display rows cannot be paired with IDs.
     fn load(&mut self, offset: usize, limit: usize) -> Result<Vec<CommitRecord>, GitError>;
+
+    /// Load the preview for a commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the Git command or presentation filter fails.
     fn load_preview(&mut self, _id: &str) -> Result<Vec<String>, GitError> {
         Ok(Vec::new())
     }
+
+    /// Load commit metadata, changed files, and the complete diff.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Git, file-list parsing, or the presentation filter fails.
     fn load_show(&mut self, _id: &str) -> Result<ShowData, GitError> {
         Ok(ShowData::default())
     }
+
+    /// Load staged and unstaged files and their diffs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if repository discovery, Git, status parsing, or the presentation filter fails.
     fn load_status(&mut self) -> Result<StatusData, GitError> {
         Ok(StatusData::default())
     }
+
+    /// Stage or unstage a whole file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the mutation is unsupported or Git cannot update the index.
     fn toggle_stage(&mut self, _staged: bool, _file: &StatusFile) -> Result<(), GitError> {
         Err(GitError::Status {
             stage: "mutation".into(),
             reason: "status mutations are unavailable".into(),
         })
     }
+
+    /// Revert a whole file in the selected status group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the mutation is unsupported or Git cannot revert the file.
     fn revert_file(&mut self, _staged: bool, _file: &StatusFile) -> Result<(), GitError> {
         Err(GitError::Status {
             stage: "mutation".into(),
             reason: "status mutations are unavailable".into(),
         })
     }
+
+    /// Stage, unstage, or revert a selected raw diff chunk.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if unsupported, the chunk cannot be matched safely, or Git cannot apply it.
     fn mutate_chunk(
         &mut self,
         _staged: bool,
@@ -543,6 +594,12 @@ pub trait HistorySource {
             reason: "chunk mutations are unavailable".into(),
         })
     }
+
+    /// Resolve the repository root used for editor requests and mutations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the directory cannot be determined or is not in a repository.
     fn repository_root(&mut self) -> Result<PathBuf, GitError> {
         current_directory()
     }
@@ -583,6 +640,7 @@ impl GitHistory {
     /// Scope the configured log command to commits reachable from `branch`.
     ///
     /// Git revisions belong before a configured `--` pathspec separator.
+    #[must_use]
     pub fn with_branch(mut self, branch: Option<&str>) -> Self {
         if let Some(branch) = branch {
             insert_log_revision(&mut self.command, branch);
@@ -593,6 +651,14 @@ impl GitHistory {
     /// Write stdin while independent readers drain both output pipes.
     /// Always join the writer and reap the child, including on I/O failures.
     fn presentation(&self, input: Vec<u8>, operation: &str) -> Result<Vec<String>, GitError> {
+        let output = self.filter_diff(input, operation)?;
+        Ok(String::from_utf8_lossy(&output)
+            .lines()
+            .map(|line| safe_text(line, true))
+            .collect())
+    }
+
+    fn filter_diff(&self, input: Vec<u8>, operation: &str) -> Result<Vec<u8>, GitError> {
         let output = if input.is_empty() {
             input
         } else if let Some(command) = &self.diff_filter {
@@ -690,10 +756,7 @@ impl GitHistory {
         } else {
             input
         };
-        Ok(String::from_utf8_lossy(&output)
-            .lines()
-            .map(|line| safe_text(line, true))
-            .collect())
+        Ok(output)
     }
 
     fn run(&self, arguments: &[String]) -> Result<Vec<u8>, GitError> {
@@ -784,7 +847,6 @@ impl GitHistory {
     }
 
     fn run_status_command(
-        &self,
         directory: &Path,
         arguments: &[OsString],
         stage: &str,
@@ -857,13 +919,13 @@ impl GitHistory {
                 continue;
             };
             let arguments = self.untracked_diff_arguments(path);
-            let output = self.run_status_command(root, &arguments, "untracked diff", true)?;
+            let output = Self::run_status_command(root, &arguments, "untracked diff", true)?;
             lines.extend(output);
         }
         Ok(lines)
     }
 
-    fn has_head(&self, root: &Path) -> Result<bool, GitError> {
+    fn has_head(root: &Path) -> Result<bool, GitError> {
         let output = Command::new("git")
             .arg("rev-parse")
             .arg("--verify")
@@ -996,7 +1058,7 @@ impl HistorySource for GitHistory {
 
     fn load_status(&mut self) -> Result<StatusData, GitError> {
         let root = self.repository_root()?;
-        let output = self.run_status_command(
+        let output = Self::run_status_command(
             &root,
             &[
                 "status".into(),
@@ -1010,7 +1072,7 @@ impl HistorySource for GitHistory {
         )?;
         let (staged, unstaged) = parse_status(&output)?;
         let staged_diff = self.presentation(
-            self.run_status_command(
+            Self::run_status_command(
                 &root,
                 &self.status_diff_arguments(true),
                 "staged diff",
@@ -1018,7 +1080,7 @@ impl HistorySource for GitHistory {
             )?,
             "staged diff",
         )?;
-        let mut unstaged_bytes = self.run_status_command(
+        let mut unstaged_bytes = Self::run_status_command(
             &root,
             &self.status_diff_arguments(false),
             "unstaged diff",
@@ -1037,7 +1099,7 @@ impl HistorySource for GitHistory {
     fn toggle_stage(&mut self, staged: bool, file: &StatusFile) -> Result<(), GitError> {
         let root = self.repository_root()?;
         let mut arguments = if staged {
-            if self.has_head(&root)? {
+            if Self::has_head(&root)? {
                 vec!["reset".into(), "HEAD".into(), "--".into()]
             } else {
                 vec![
@@ -1051,7 +1113,7 @@ impl HistorySource for GitHistory {
             vec!["add".into(), "--all".into(), "--".into()]
         };
         arguments.extend(file.mutation_paths().map(literal_path));
-        self.run_status_command(&root, &arguments, "mutation", false)?;
+        Self::run_status_command(&root, &arguments, "mutation", false)?;
         Ok(())
     }
 
@@ -1085,7 +1147,7 @@ impl HistorySource for GitHistory {
             insertion..insertion,
             ["--no-color", "--no-ext-diff", "--no-textconv"].map(OsString::from),
         );
-        let raw = self.run_status_command(&root, &arguments, "chunk diff", file.is_untracked())?;
+        let raw = Self::run_status_command(&root, &arguments, "chunk diff", file.is_untracked())?;
         // Keep original bytes: filtered or sanitized presentation is never a patch.
         let rows = raw
             .split_inclusive(|byte| *byte == b'\n')
@@ -1170,7 +1232,7 @@ impl HistorySource for GitHistory {
         let mut arguments = if file.is_untracked() {
             vec!["clean".into(), "--force".into(), "-d".into(), "--".into()]
         } else if staged {
-            if self.has_head(&root)? {
+            if Self::has_head(&root)? {
                 vec![
                     "restore".into(),
                     "--source=HEAD".into(),
@@ -1185,7 +1247,7 @@ impl HistorySource for GitHistory {
             vec!["restore".into(), "--worktree".into(), "--".into()]
         };
         arguments.extend(file.mutation_paths().map(literal_path));
-        self.run_status_command(&root, &arguments, "revert", false)?;
+        Self::run_status_command(&root, &arguments, "revert", false)?;
         Ok(())
     }
 }
@@ -1237,7 +1299,12 @@ fn parse_status(output: &[u8]) -> Result<(Vec<StatusFile>, Vec<StatusFile>), Git
         } else {
             (Some(first_path.clone()), Some(first_path.clone()))
         };
-        let display = status_display(index_status, worktree_status, &old_path, &new_path);
+        let display = status_display(
+            index_status,
+            worktree_status,
+            old_path.as_deref(),
+            new_path.as_deref(),
+        );
         // Each group describes a different comparison. For example, AM is an
         // addition against HEAD but a modification against the index; RM uses
         // the rename destination on both sides of the unstaged comparison.
@@ -1267,8 +1334,8 @@ fn parse_status(output: &[u8]) -> Result<(Vec<StatusFile>, Vec<StatusFile>), Git
 fn status_display(
     index_status: char,
     worktree_status: char,
-    old_path: &Option<Vec<u8>>,
-    new_path: &Option<Vec<u8>>,
+    old_path: Option<&[u8]>,
+    new_path: Option<&[u8]>,
 ) -> String {
     let status = format!("{index_status}{worktree_status}");
     match (old_path, new_path) {
@@ -1399,10 +1466,7 @@ fn parse_changed_files_z(output: &[u8]) -> Result<Vec<ChangedFile>, GitError> {
             None
         };
         let (old_path, new_path) = if rename {
-            (
-                Some(first_path.to_vec()),
-                second_path.map(|path| path.to_vec()),
-            )
+            (Some(first_path.to_vec()), second_path.map(<[u8]>::to_vec))
         } else if status.starts_with(b"D") {
             (Some(first_path.to_vec()), None)
         } else if status.starts_with(b"A") {
@@ -1440,6 +1504,7 @@ fn parse_changed_files_z(output: &[u8]) -> Result<Vec<ChangedFile>, GitError> {
 }
 
 /// Return the first Git or configured file header that belongs to `file`.
+#[must_use]
 pub fn patch_offset(
     lines: &[String],
     file: &ChangedFile,
@@ -1465,6 +1530,7 @@ fn diff_header_matches_file(file: &ChangedFile, old_path: &str, new_path: &str) 
     }
 }
 
+#[must_use]
 pub fn status_patch_offset(
     lines: &[String],
     file: &StatusFile,
@@ -1473,6 +1539,7 @@ pub fn status_patch_offset(
     PatchIndex::for_status_files(lines, std::slice::from_ref(file), presentation).offset_for(0)
 }
 
+#[must_use]
 pub fn status_file_at_patch_offset(
     lines: &[String],
     files: &[StatusFile],
@@ -1483,6 +1550,7 @@ pub fn status_file_at_patch_offset(
 }
 
 /// Return the changed-file row whose patch contains `offset`.
+#[must_use]
 pub fn file_at_patch_offset(
     lines: &[String],
     files: &[ChangedFile],
@@ -1496,6 +1564,7 @@ pub fn file_at_patch_offset(
 ///
 /// Hunk headers map to their first new-file line. Context and added rows map to
 /// the current new-file line; removed and non-hunk rows have no worktree line.
+#[must_use]
 pub fn diff_line_number(
     lines: &[String],
     offset: usize,
@@ -1506,6 +1575,10 @@ pub fn diff_line_number(
     for (index, raw_line) in lines.iter().enumerate().take(offset.saturating_add(1)) {
         let line = safe_text(raw_line, false);
         if let Some(line_number) = numbered_columns(&line, presentation) {
+            let line_number = match line_number {
+                NumberedRow::Deletion => None,
+                NumberedRow::WorktreeLine(number) => Some(number),
+            };
             if index == offset {
                 return line_number;
             }
@@ -1542,7 +1615,7 @@ pub fn diff_line_number(
             continue;
         }
         let represented = match line.as_bytes().first() {
-            Some(b'+') | Some(b' ') => new_line,
+            Some(b'+' | b' ') => new_line,
             _ => None,
         };
         if index == offset {
@@ -1555,10 +1628,14 @@ pub fn diff_line_number(
     None
 }
 
-/// The outer option identifies a number-column row; an absent inner value is
-/// a deletion with no corresponding worktree line. Only padded numeric columns
-/// are accepted, so arbitrary source text cannot act as a header or line number.
-fn numbered_columns(line: &str, presentation: &DiffPresentation) -> Option<Option<usize>> {
+enum NumberedRow {
+    Deletion,
+    WorktreeLine(usize),
+}
+
+/// Recognize padded number columns, including deletions without a worktree line.
+/// Arbitrary source text cannot act as a header or line number.
+fn numbered_columns(line: &str, presentation: &DiffPresentation) -> Option<NumberedRow> {
     let [between, content] = presentation.line_separators.as_ref()?;
     let (old, rest) = line.split_once(between)?;
     let (new, _) = rest.split_once(content)?;
@@ -1567,9 +1644,9 @@ fn numbered_columns(line: &str, presentation: &DiffPresentation) -> Option<Optio
         return None;
     }
     if new.trim().is_empty() {
-        Some(None)
+        Some(NumberedRow::Deletion)
     } else {
-        new.trim().parse().ok().map(Some)
+        new.trim().parse().ok().map(NumberedRow::WorktreeLine)
     }
 }
 
@@ -1765,6 +1842,7 @@ fn pair_records(display: &[u8], ids: &[u8]) -> Result<Vec<CommitRecord>, GitErro
 }
 
 /// Retain SGR colors and remove other terminal control sequences.
+#[must_use]
 pub fn safe_text(input: &str, retain_sgr: bool) -> String {
     let mut output = String::new();
     let mut chars = input.chars().peekable();
@@ -1874,6 +1952,11 @@ impl fmt::Display for GitError {
 }
 impl std::error::Error for GitError {}
 
+/// Read the current working directory.
+///
+/// # Errors
+///
+/// Returns an error if the operating system cannot resolve the current directory.
 pub fn current_directory() -> Result<PathBuf, GitError> {
     std::env::current_dir().map_err(|error| GitError::Launch {
         directory: Path::new(".").to_path_buf(),
@@ -2233,10 +2316,12 @@ mod tests {
     #[test]
     fn filter_handles_large_bidirectional_output_without_deadlock() {
         let history = filter_history("head -c 262144 /dev/zero; head -c 262144 /dev/zero >&2; cat");
-        let lines = history.presentation(vec![b'x'; 524288], "preview").unwrap();
+        let lines = history
+            .presentation(vec![b'x'; 524_288], "preview")
+            .unwrap();
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].ends_with(&"x".repeat(524288)));
-        assert_eq!(lines[0].chars().count(), 262144 + 524288);
+        assert!(lines[0].ends_with(&"x".repeat(524_288)));
+        assert_eq!(lines[0].chars().count(), 262_144 + 524_288);
     }
 
     #[cfg(unix)]
@@ -2261,7 +2346,7 @@ mod tests {
                 .is_empty()
         );
         let error = history
-            .presentation(vec![b'x'; 524288], "unstaged diff")
+            .presentation(vec![b'x'; 524_288], "unstaged diff")
             .unwrap_err()
             .to_string();
         assert!(
@@ -2272,7 +2357,7 @@ mod tests {
         let history = filter_history("exec 0<&-; sleep 0.05");
         assert!(
             history
-                .presentation(vec![b'x'; 524288], "preview")
+                .presentation(vec![b'x'; 524_288], "preview")
                 .unwrap_err()
                 .to_string()
                 .contains("could not write stdin")
@@ -2376,9 +2461,10 @@ mod tests {
 
     #[test]
     fn nul_name_status_preserves_raw_paths_for_editor_targets() {
-        let files = parse_changed_files(b"M\0non-utf8-\xff.rs\0").unwrap();
         #[cfg(unix)]
         use std::os::unix::ffi::OsStrExt;
+
+        let files = parse_changed_files(b"M\0non-utf8-\xff.rs\0").unwrap();
         #[cfg(unix)]
         assert_eq!(
             files[0].new_path.as_deref().unwrap().as_os_str().as_bytes(),

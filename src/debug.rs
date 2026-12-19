@@ -7,12 +7,17 @@
 
 use std::fmt::Write;
 
-use crate::app::{App, Screen, ShowFocus, StatusFocus, StatusGroup};
+use crate::app::{App, Screen, ShowFocus, ShowState, StatusFocus, StatusGroup, StatusState};
 use crate::config::Key;
 use crate::git::HistorySource;
 
 const HORIZONTAL_VIEWPORT_WIDTH: usize = 80;
 
+/// Apply scripted keys and return a deterministic application snapshot.
+///
+/// # Errors
+///
+/// Returns an error if a script token is empty or is not a recognized key.
 pub fn run_script(
     app: &mut App,
     source: &mut impl HistorySource,
@@ -36,6 +41,7 @@ pub fn run_script(
     Ok(snapshot(app))
 }
 
+#[must_use]
 pub fn snapshot(app: &App) -> String {
     let mut output = String::new();
     let screen = match app.screen() {
@@ -83,33 +89,7 @@ pub fn snapshot(app: &App) -> String {
     )
     .unwrap();
     if let Screen::Show(show) = app.screen() {
-        let focus = match show.focus() {
-            ShowFocus::Explorer => "explorer",
-            ShowFocus::Diff => "diff",
-        };
-        writeln!(output, "show.focus={focus}").unwrap();
-        writeln!(output, "show.diff.fullscreen={}", show.diff_fullscreen()).unwrap();
-        writeln!(
-            output,
-            "show.selected={}",
-            show.selected()
-                .map_or_else(String::new, |selected| selected.to_string())
-        )
-        .unwrap();
-        writeln!(output, "show.explorer.offset={}", show.explorer_offset()).unwrap();
-        writeln!(
-            output,
-            "show.explorer.horizontal-offset={}",
-            show.explorer_horizontal_offset()
-        )
-        .unwrap();
-        writeln!(output, "show.diff.offset={}", show.diff_offset()).unwrap();
-        writeln!(
-            output,
-            "show.diff.horizontal-offset={}",
-            show.diff_horizontal_offset()
-        )
-        .unwrap();
+        write_show_state(&mut output, show);
     }
     if let Some(record) = app.selected_record() {
         writeln!(output, "commit={}", record.id).unwrap();
@@ -130,132 +110,10 @@ pub fn snapshot(app: &App) -> String {
             writeln!(output, "  {line}").unwrap();
         }
     } else if let Screen::Show(show) = app.screen() {
-        writeln!(output, "show.metadata:").unwrap();
-        for line in show.metadata() {
-            writeln!(output, "  {}", crate::git::safe_text(line, false)).unwrap();
-        }
-        writeln!(output, "show.files:").unwrap();
-        for (index, file) in show.files().iter().enumerate() {
-            let marker = if show.selected() == Some(index) {
-                '>'
-            } else {
-                ' '
-            };
-            writeln!(
-                output,
-                "{marker} {index} {}",
-                crate::git::safe_text(&file.display, false)
-            )
-            .unwrap();
-        }
-        writeln!(output, "show.diff:").unwrap();
-        for line in show.diff_lines() {
-            writeln!(output, "  {}", crate::git::safe_text(line, false)).unwrap();
-        }
+        write_show_content(&mut output, show);
     } else if let Screen::Status(status) = app.screen() {
-        let focus = match status.focus() {
-            StatusFocus::Explorer => "explorer",
-            StatusFocus::Diff => "diff",
-        };
-        let group = match status.group() {
-            StatusGroup::Staged => "staged",
-            StatusGroup::Unstaged => "unstaged",
-        };
-        writeln!(output, "status.focus={focus}").unwrap();
-        writeln!(
-            output,
-            "status.diff.fullscreen={}",
-            status.diff_fullscreen()
-        )
-        .unwrap();
-        writeln!(output, "status.group={group}").unwrap();
-        writeln!(
-            output,
-            "status.selected={}",
-            status
-                .selected()
-                .map_or_else(String::new, |selected| selected.to_string())
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "status.staged.selected={}",
-            status
-                .staged_selected()
-                .map_or_else(String::new, |selected| selected.to_string())
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "status.unstaged.selected={}",
-            status
-                .unstaged_selected()
-                .map_or_else(String::new, |selected| selected.to_string())
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "status.explorer.offset={}",
-            status.explorer_offset()
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "status.staged.offset={}",
-            status.staged_explorer_offset()
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "status.unstaged.offset={}",
-            status.unstaged_explorer_offset()
-        )
-        .unwrap();
-        writeln!(output, "status.diff.offset={}", status.diff_offset()).unwrap();
-        writeln!(
-            output,
-            "status.explorer.horizontal-offset={}",
-            status.explorer_horizontal_offset()
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "status.diff.horizontal-offset={}",
-            status.diff_horizontal_offset()
-        )
-        .unwrap();
-        writeln!(output, "status.staged:").unwrap();
-        for (index, file) in status.staged().iter().enumerate() {
-            let marker = if status.staged_selected() == Some(index) {
-                '>'
-            } else {
-                ' '
-            };
-            writeln!(
-                output,
-                "{marker} {index} {}",
-                crate::git::safe_text(&file.display, false)
-            )
-            .unwrap();
-        }
-        writeln!(output, "status.unstaged:").unwrap();
-        for (index, file) in status.unstaged().iter().enumerate() {
-            let marker = if status.unstaged_selected() == Some(index) {
-                '>'
-            } else {
-                ' '
-            };
-            writeln!(
-                output,
-                "{marker} {index} {}",
-                crate::git::safe_text(&file.display, false)
-            )
-            .unwrap();
-        }
-        writeln!(output, "status.diff:").unwrap();
-        for line in status.diff_lines() {
-            writeln!(output, "  {}", crate::git::safe_text(line, false)).unwrap();
-        }
+        write_status_state(&mut output, status);
+        write_status_content(&mut output, status);
     } else {
         if log.preview_visible() {
             writeln!(output, "preview:").unwrap();
@@ -275,6 +133,170 @@ pub fn snapshot(app: &App) -> String {
         }
     }
     output
+}
+
+fn write_show_state(output: &mut String, show: &ShowState) {
+    let focus = match show.focus() {
+        ShowFocus::Explorer => "explorer",
+        ShowFocus::Diff => "diff",
+    };
+    writeln!(output, "show.focus={focus}").unwrap();
+    writeln!(output, "show.diff.fullscreen={}", show.diff_fullscreen()).unwrap();
+    writeln!(
+        output,
+        "show.selected={}",
+        show.selected()
+            .map_or_else(String::new, |selected| selected.to_string())
+    )
+    .unwrap();
+    writeln!(output, "show.explorer.offset={}", show.explorer_offset()).unwrap();
+    writeln!(
+        output,
+        "show.explorer.horizontal-offset={}",
+        show.explorer_horizontal_offset()
+    )
+    .unwrap();
+    writeln!(output, "show.diff.offset={}", show.diff_offset()).unwrap();
+    writeln!(
+        output,
+        "show.diff.horizontal-offset={}",
+        show.diff_horizontal_offset()
+    )
+    .unwrap();
+}
+
+fn write_show_content(output: &mut String, show: &ShowState) {
+    writeln!(output, "show.metadata:").unwrap();
+    for line in show.metadata() {
+        writeln!(output, "  {}", crate::git::safe_text(line, false)).unwrap();
+    }
+    writeln!(output, "show.files:").unwrap();
+    for (index, file) in show.files().iter().enumerate() {
+        let marker = if show.selected() == Some(index) {
+            '>'
+        } else {
+            ' '
+        };
+        writeln!(
+            output,
+            "{marker} {index} {}",
+            crate::git::safe_text(&file.display, false)
+        )
+        .unwrap();
+    }
+    writeln!(output, "show.diff:").unwrap();
+    for line in show.diff_lines() {
+        writeln!(output, "  {}", crate::git::safe_text(line, false)).unwrap();
+    }
+}
+
+fn write_status_state(output: &mut String, status: &StatusState) {
+    let focus = match status.focus() {
+        StatusFocus::Explorer => "explorer",
+        StatusFocus::Diff => "diff",
+    };
+    let group = match status.group() {
+        StatusGroup::Staged => "staged",
+        StatusGroup::Unstaged => "unstaged",
+    };
+    writeln!(output, "status.focus={focus}").unwrap();
+    writeln!(
+        output,
+        "status.diff.fullscreen={}",
+        status.diff_fullscreen()
+    )
+    .unwrap();
+    writeln!(output, "status.group={group}").unwrap();
+    writeln!(
+        output,
+        "status.selected={}",
+        status
+            .selected()
+            .map_or_else(String::new, |selected| selected.to_string())
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "status.staged.selected={}",
+        status
+            .staged_selected()
+            .map_or_else(String::new, |selected| selected.to_string())
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "status.unstaged.selected={}",
+        status
+            .unstaged_selected()
+            .map_or_else(String::new, |selected| selected.to_string())
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "status.explorer.offset={}",
+        status.explorer_offset()
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "status.staged.offset={}",
+        status.staged_explorer_offset()
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "status.unstaged.offset={}",
+        status.unstaged_explorer_offset()
+    )
+    .unwrap();
+    writeln!(output, "status.diff.offset={}", status.diff_offset()).unwrap();
+    writeln!(
+        output,
+        "status.explorer.horizontal-offset={}",
+        status.explorer_horizontal_offset()
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "status.diff.horizontal-offset={}",
+        status.diff_horizontal_offset()
+    )
+    .unwrap();
+}
+
+fn write_status_content(output: &mut String, status: &StatusState) {
+    writeln!(output, "status.staged:").unwrap();
+    for (index, file) in status.staged().iter().enumerate() {
+        let marker = if status.staged_selected() == Some(index) {
+            '>'
+        } else {
+            ' '
+        };
+        writeln!(
+            output,
+            "{marker} {index} {}",
+            crate::git::safe_text(&file.display, false)
+        )
+        .unwrap();
+    }
+    writeln!(output, "status.unstaged:").unwrap();
+    for (index, file) in status.unstaged().iter().enumerate() {
+        let marker = if status.unstaged_selected() == Some(index) {
+            '>'
+        } else {
+            ' '
+        };
+        writeln!(
+            output,
+            "{marker} {index} {}",
+            crate::git::safe_text(&file.display, false)
+        )
+        .unwrap();
+    }
+    writeln!(output, "status.diff:").unwrap();
+    for line in status.diff_lines() {
+        writeln!(output, "  {}", crate::git::safe_text(line, false)).unwrap();
+    }
 }
 
 #[cfg(test)]

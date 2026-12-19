@@ -30,6 +30,11 @@ use crate::app::{App, Screen, ShowFocus, ShowState, StatusFocus, StatusGroup, St
 use crate::config::Key;
 use crate::git::HistorySource;
 
+/// Run the interactive frontend until the application requests shutdown.
+///
+/// # Errors
+///
+/// Returns an error if terminal setup, rendering, event input, or editor suspension fails.
 pub fn run(app: &mut App, source: &mut impl HistorySource) -> io::Result<()> {
     let mut session = TerminalSession::start()?;
     let mut log_state = ListState::default();
@@ -45,7 +50,7 @@ pub fn run(app: &mut App, source: &mut impl HistorySource) -> io::Result<()> {
                 &mut show_state,
                 &mut status_states,
                 &mut caches,
-            )
+            );
         })?;
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
@@ -154,7 +159,6 @@ fn active_content_width(area: ratatui::layout::Rect, app: &App) -> usize {
         .constraints([Constraint::Min(1), Constraint::Length(1)])
         .split(area);
     let pane = match app.screen() {
-        Screen::Help(_) => chunks[0],
         Screen::Log if app.log_state().preview_visible() => {
             let panes = content_panes(chunks[0], app.split_ratio());
             if app.log_state().preview_focused() {
@@ -163,7 +167,7 @@ fn active_content_width(area: ratatui::layout::Rect, app: &App) -> usize {
                 panes[0]
             }
         }
-        Screen::Log => chunks[0],
+        Screen::Log | Screen::Help(_) => chunks[0],
         Screen::Show(show) => {
             if show.diff_fullscreen() {
                 return usize::from(chunks[0].width.saturating_sub(2));
@@ -440,67 +444,18 @@ fn render_status(
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(panes[0]);
 
-    let staged_selected = (status.group() == StatusGroup::Staged)
-        .then_some(status.staged_selected())
-        .flatten();
-    let (staged_range, staged_selected, staged_offset) = list_window(
-        status.staged().len(),
-        staged_selected,
-        status_states[0].offset(),
-        explorer_chunks[0],
-    );
-    let staged_items = status.staged()[staged_range]
-        .iter()
-        .map(|file| {
-            ListItem::new(scrolled_line(
-                &file.display,
-                status.explorer_horizontal_offset(),
-                None,
-            ))
-        })
-        .collect::<Vec<_>>();
-    *status_states[0].offset_mut() = 0;
-    status_states[0].select(staged_selected);
-    let staged = List::new(staged_items)
-        .block(pane_block(
-            " staged ",
-            status.focus() == StatusFocus::Explorer && status.group() == StatusGroup::Staged,
-        ))
-        .highlight_symbol("> ")
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    frame.render_stateful_widget(staged, explorer_chunks[0], &mut status_states[0]);
-    *status_states[0].offset_mut() = staged_offset;
-
-    let unstaged_selected = (status.group() == StatusGroup::Unstaged)
-        .then_some(status.unstaged_selected())
-        .flatten();
-    let (unstaged_range, unstaged_selected, unstaged_offset) = list_window(
-        status.unstaged().len(),
-        unstaged_selected,
-        status_states[1].offset(),
-        explorer_chunks[1],
-    );
-    let unstaged_items = status.unstaged()[unstaged_range]
-        .iter()
-        .map(|file| {
-            ListItem::new(scrolled_line(
-                &file.display,
-                status.explorer_horizontal_offset(),
-                None,
-            ))
-        })
-        .collect::<Vec<_>>();
-    *status_states[1].offset_mut() = 0;
-    status_states[1].select(unstaged_selected);
-    let unstaged = List::new(unstaged_items)
-        .block(pane_block(
-            " unstaged ",
-            status.focus() == StatusFocus::Explorer && status.group() == StatusGroup::Unstaged,
-        ))
-        .highlight_symbol("> ")
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    frame.render_stateful_widget(unstaged, explorer_chunks[1], &mut status_states[1]);
-    *status_states[1].offset_mut() = unstaged_offset;
+    for (index, group) in [StatusGroup::Staged, StatusGroup::Unstaged]
+        .into_iter()
+        .enumerate()
+    {
+        render_status_group(
+            frame,
+            status,
+            group,
+            explorer_chunks[index],
+            &mut status_states[index],
+        );
+    }
 
     let cache = match status.group() {
         StatusGroup::Staged => &mut caches.staged_diff,
@@ -522,6 +477,43 @@ fn render_status(
     );
 }
 
+fn render_status_group(
+    frame: &mut ratatui::Frame<'_>,
+    status: &StatusState,
+    group: StatusGroup,
+    area: ratatui::layout::Rect,
+    state: &mut ListState,
+) {
+    let (files, selected, title) = match group {
+        StatusGroup::Staged => (status.staged(), status.staged_selected(), " staged "),
+        StatusGroup::Unstaged => (status.unstaged(), status.unstaged_selected(), " unstaged "),
+    };
+    let selected = (status.group() == group).then_some(selected).flatten();
+    let (range, selected, offset) = list_window(files.len(), selected, state.offset(), area);
+    let items = files[range]
+        .iter()
+        .map(|file| {
+            ListItem::new(scrolled_line(
+                &file.display,
+                status.explorer_horizontal_offset(),
+                None,
+            ))
+        })
+        .collect::<Vec<_>>();
+    *state.offset_mut() = 0;
+    state.select(selected);
+    let list = List::new(items)
+        .block(pane_block(
+            title,
+            status.focus() == StatusFocus::Explorer && status.group() == group,
+        ))
+        .highlight_symbol("> ")
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    frame.render_stateful_widget(list, area, state);
+    *state.offset_mut() = offset;
+}
+
+#[derive(Clone, Copy)]
 struct DiffRender<'a> {
     lines: &'a [String],
     revision: u64,
@@ -718,10 +710,26 @@ fn styled_line(text: &str) -> Line<'_> {
                 27 => style = style.remove_modifier(Modifier::REVERSED),
                 28 => style = style.remove_modifier(Modifier::HIDDEN),
                 29 => style = style.remove_modifier(Modifier::CROSSED_OUT),
-                30..=37 => style = style.fg(Color::Indexed((value - 30) as u8)),
-                40..=47 => style = style.bg(Color::Indexed((value - 40) as u8)),
-                90..=97 => style = style.fg(Color::Indexed((value - 90 + 8) as u8)),
-                100..=107 => style = style.bg(Color::Indexed((value - 100 + 8) as u8)),
+                30..=37 => {
+                    style = style.fg(Color::Indexed(
+                        u8::try_from(value - 30).expect("matched SGR palette range"),
+                    ));
+                }
+                40..=47 => {
+                    style = style.bg(Color::Indexed(
+                        u8::try_from(value - 40).expect("matched SGR palette range"),
+                    ));
+                }
+                90..=97 => {
+                    style = style.fg(Color::Indexed(
+                        u8::try_from(value - 90 + 8).expect("matched SGR palette range"),
+                    ));
+                }
+                100..=107 => {
+                    style = style.bg(Color::Indexed(
+                        u8::try_from(value - 100 + 8).expect("matched SGR palette range"),
+                    ));
+                }
                 39 => style = style.fg(Color::Reset),
                 49 => style = style.bg(Color::Reset),
                 38 | 48 => {
@@ -731,9 +739,9 @@ fn styled_line(text: &str) -> Line<'_> {
                             .and_then(|n| u8::try_from(n).ok())
                             .map(Color::Indexed),
                         Some(2) => match (values.next(), values.next(), values.next()) {
-                            (Some(r), Some(g), Some(b)) if r <= 255 && g <= 255 && b <= 255 => {
-                                Some(Color::Rgb(r as u8, g as u8, b as u8))
-                            }
+                            (Some(r), Some(g), Some(b)) => u8::try_from(r).ok().and_then(|r| {
+                                Some(Color::Rgb(r, u8::try_from(g).ok()?, u8::try_from(b).ok()?))
+                            }),
                             _ => None,
                         },
                         _ => None,
@@ -846,15 +854,13 @@ fn case_insensitive_match_ranges(text: &str, query: &str) -> Vec<std::ops::Range
                 .find(|(start, grapheme)| {
                     *start <= range.start && range.start < *start + grapheme.len()
                 })
-                .map(|(start, _)| start)
-                .unwrap_or(range.start);
+                .map_or(range.start, |(start, _)| start);
             let end = text
                 .grapheme_indices(true)
                 .find(|(start, grapheme)| {
                     *start < range.end && range.end <= *start + grapheme.len()
                 })
-                .map(|(start, grapheme)| start + grapheme.len())
-                .unwrap_or(range.end);
+                .map_or(range.end, |(start, grapheme)| start + grapheme.len());
             start..end
         })
         .collect::<Vec<_>>();
@@ -1448,7 +1454,7 @@ mod tests {
                     &mut show_state,
                     &mut status_states,
                     &mut caches,
-                )
+                );
             })
             .unwrap();
 
@@ -1463,7 +1469,7 @@ mod tests {
                     &mut show_state,
                     &mut status_states,
                     &mut caches,
-                )
+                );
             })
             .unwrap();
         let text = buffer_text(&terminal);
@@ -1511,7 +1517,7 @@ mod tests {
                     &mut show_state,
                     &mut status_states,
                     &mut caches,
-                )
+                );
             })
             .unwrap();
 
@@ -1525,7 +1531,7 @@ mod tests {
                     &mut show_state,
                     &mut status_states,
                     &mut caches,
-                )
+                );
             })
             .unwrap();
         let text = buffer_text(&terminal);
@@ -1624,6 +1630,19 @@ mod tests {
         }
     }
 
+    fn assert_cell_fg(terminal: &Terminal<TestBackend>, position: (u16, u16), color: Color) {
+        assert_eq!(
+            terminal
+                .backend()
+                .buffer()
+                .cell(position)
+                .expect("styled cell")
+                .style()
+                .fg,
+            Some(color)
+        );
+    }
+
     #[test]
     fn renders_show_explorer_and_diff_in_both_orientations() {
         let mut show = show_data();
@@ -1694,15 +1713,10 @@ mod tests {
             .split(ratatui::layout::Rect::new(0, 0, 80, 9));
         assert!(!border_has_fg(&terminal, panes[0], Color::Cyan));
         assert!(border_has_fg(&terminal, panes[1], Color::Cyan));
-        assert_eq!(
-            terminal
-                .backend()
-                .buffer()
-                .cell((panes[1].x + 1, panes[1].y + 1))
-                .expect("styled diff line")
-                .style()
-                .fg,
-            Some(Color::Indexed(1))
+        assert_cell_fg(
+            &terminal,
+            (panes[1].x + 1, panes[1].y + 1),
+            Color::Indexed(1),
         );
 
         app.handle_key(Key::Enter, &mut history);
@@ -1720,16 +1734,7 @@ mod tests {
             ratatui::layout::Rect::new(0, 0, 80, 9),
             Color::Cyan
         ));
-        assert_eq!(
-            terminal
-                .backend()
-                .buffer()
-                .cell((1, 1))
-                .expect("fullscreen styled diff line")
-                .style()
-                .fg,
-            Some(Color::Indexed(1))
-        );
+        assert_cell_fg(&terminal, (1, 1), Color::Indexed(1));
 
         app.handle_key(Key::Escape, &mut history);
         let show = app.screen().show().unwrap();
