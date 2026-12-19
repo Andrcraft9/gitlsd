@@ -15,24 +15,28 @@
 flowchart TD
     Main[main] --> CLI[cli]
     Main --> Config[config]
+    Main --> App[app]
+    Main --> Git[git]
     Main --> UI[ui]
     Main -. debug build .-> Debug[debug]
-    UI --> App[app]
+    Config --> ConfigFile["config::file"]
+    UI --> App
     UI --> Editor[editor]
     Debug --> App
     App --> Config
     App --> Editor
-    App --> Git[git]
+    App --> Git
+    Git --> Config
     Git --> GitCLI[Git CLI]
 ```
 
-- `main` composes the application and selects a frontend.
+- `main` handles startup and config generation, wires the app to the Git adapter, and selects a frontend.
 - `cli` defines startup arguments.
-- `config` resolves, creates, and parses runtime policy, typed `DiffPresentation` recognition rules, and input mappings; configured action names are represented by six domain groups: `NavigationAction`, `SearchAction`, `GlobalAction`, `PreviewAction`, `ShowAction`, and `StatusAction`.
-- `app` owns application state and behavior. It coordinates user actions and screen transitions independently of terminal rendering and Git process details, passing presentation rules on every load and rebuild and retaining per-document file and chunk header indexes, validated hunk starting lines, and revisions for loaded diffs.
-- `editor` expands configured `file` and `line` placeholders and launches the editor directly in the repository root.
-- `git` provides repository data through the Git CLI. It runs the optional shared `diff-filter` subprocess on raw diff presentation bytes before terminal sanitization, collecting output while supplying stdin. It indexes raw Git and explicitly configured generic file and chunk text headers in displayed documents, with strict next/previous chunk lookup and editor line mapping independently of rendering; discovery, metadata, file identity, and mutations bypass this filter. Status mutations use whole files from explorer focus or raw Git patches for the selected chunk from diff focus.
-- `ui` is the interactive terminal frontend. It renders show and status modes across the full content area, reuses the content-area aspect-ratio split rule used by the log/preview screen, formats visible log rows, defers log preview loads until navigation pauses, caches styled terminal-visible document rows by application revision and search query, and suspends the terminal session while an editor runs.
-- `debug` is the deterministic scripted frontend used by integration tests; it exposes show and status focus, group, selection, offsets, metadata, file rows, and diff content in stable plain text.
+- `config` owns defaults, settings, key bindings, and config file I/O. Its private `file` module parses, validates, and serializes TOML.
+- `app` owns view state, navigation, search, and actions. It uses `HistorySource` for repository operations and hands editor requests to the frontend.
+- `editor` expands editor placeholders and runs the command in the repository root.
+- `git` implements `HistorySource` through the Git CLI. It loads repository data, optionally filters diff output, and provides indexes for displayed diffs. Status chunk actions use raw Git patches.
+- `ui` handles terminal input and rendering, defers log previews during navigation, and suspends the terminal for editor commands.
+- `debug` drives the same app with scripted input and prints stable snapshots for integration tests.
 
 Detailed module responsibilities and implementation contracts are documented in the code.
