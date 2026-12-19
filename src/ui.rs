@@ -1457,10 +1457,9 @@ mod tests {
         assert_eq!(cache.parsed_lines, 11);
         cache.visible_lines(&source, 2, Some("row"), 41, 0, 3);
         assert_eq!(cache.parsed_lines, 16);
-        assert!(
-            cache
-                .visible_lines(&source, 2, Some("row"), 41, 0, 0)
-                .is_empty()
+        assert_eq!(
+            cache.visible_lines(&source, 2, Some("row"), 41, 0, 0),
+            Vec::<Line<'static>>::new()
         );
     }
 

@@ -2435,7 +2435,7 @@ mod tests {
 
         history.records.clear();
         app.handle_key(Key::Char('r'), &mut history);
-        assert!(app.log.records.is_empty());
+        assert_eq!(app.log.records, Vec::<CommitRecord>::new());
         assert_eq!(app.log.selected, 0);
         assert!(!app.log.has_more);
         assert_eq!(app.status, "No commits found");
@@ -2478,8 +2478,8 @@ mod tests {
         assert!(!app.log.preview_focused);
         history.unborn = true;
         app.handle_key(Key::Char('r'), &mut history);
-        assert!(app.log.records.is_empty());
-        assert!(app.log.preview_lines.is_empty());
+        assert_eq!(app.log.records, Vec::<CommitRecord>::new());
+        assert_eq!(app.log.preview_lines, Vec::<String>::new());
         assert_eq!(app.status, "No commits found");
     }
 
@@ -2493,8 +2493,8 @@ mod tests {
         app.initialize(&mut history).unwrap();
         history.fail_at = Some(0);
         app.handle_key(Key::Char('r'), &mut history);
-        assert!(app.log.records.is_empty());
-        assert!(app.log.preview_lines.is_empty());
+        assert_eq!(app.log.records, Vec::<CommitRecord>::new());
+        assert_eq!(app.log.preview_lines, Vec::<String>::new());
         assert!(app.status.starts_with("Could not refresh log:"));
         assert!(app.status.contains("planned failure"));
     }
@@ -3155,7 +3155,7 @@ mod tests {
         }
         assert_eq!(app.log.selected, 10);
         assert!(app.has_pending_preview());
-        assert!(app.log.preview_lines.is_empty());
+        assert_eq!(app.log.preview_lines, Vec::<String>::new());
         assert_eq!(history.loads, ["id-0"]);
 
         app.load_pending_preview(&mut history);

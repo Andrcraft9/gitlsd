@@ -2060,21 +2060,20 @@ mod tests {
                 index.file_to_line,
                 expected.iter().copied().map(Some).collect::<Vec<_>>()
             );
-            assert!(index.chunk_starts.is_empty());
-            assert!(
+            assert_eq!(index.chunk_starts, Vec::<usize>::new());
+            assert_eq!(
                 PatchIndex::for_changed_files(&rows, &files, &DiffPresentation::default())
-                    .patch_starts
-                    .is_empty()
+                    .patch_starts,
+                Vec::<(usize, usize)>::new()
             );
         }
         let mut disabled = presentation.clone();
         disabled.file_added_label = None;
         disabled.file_renamed_label = None;
         let rows = ["新增: added", "", "移動: old ⟶ name ==> new → name"].map(str::to_owned);
-        assert!(
-            PatchIndex::for_changed_files(&rows, &files, &disabled)
-                .patch_starts
-                .is_empty()
+        assert_eq!(
+            PatchIndex::for_changed_files(&rows, &files, &disabled).patch_starts,
+            Vec::<(usize, usize)>::new()
         );
     }
 
@@ -2339,11 +2338,9 @@ mod tests {
     #[test]
     fn filter_skips_empty_input_and_prioritizes_exit_diagnostics() {
         let history = filter_history(r"printf '\033[31mfailed\033[m\007' >&2; exit 7");
-        assert!(
-            history
-                .presentation(Vec::new(), "staged diff")
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            history.presentation(Vec::new(), "staged diff").unwrap(),
+            Vec::<String>::new()
         );
         let error = history
             .presentation(vec![b'x'; 524_288], "unstaged diff")
