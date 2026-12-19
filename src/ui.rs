@@ -6,9 +6,10 @@
 //! a configured editor owns the terminal. Per-document render caches keep Ratatui
 //! styling local to terminal-visible rows across redraws. Document wrapping keeps
 //! application offsets in source lines and preserves indentation and styles.
+//! Log previews load after a pause in navigation.
 
 use std::io::{self, Stdout, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
 use crossterm::event::{
@@ -31,6 +32,8 @@ use crate::app::{App, Screen, ShowFocus, ShowState, StatusFocus, StatusGroup, St
 use crate::config::Key;
 use crate::git::HistorySource;
 
+const PREVIEW_DELAY: Duration = Duration::from_millis(100);
+
 /// Run the interactive frontend until the application requests shutdown.
 ///
 /// # Errors
@@ -42,6 +45,7 @@ pub fn run(app: &mut App, source: &mut impl HistorySource) -> io::Result<()> {
     let mut show_state = ListState::default();
     let mut status_states = [ListState::default(), ListState::default()];
     let mut caches = RenderCaches::default();
+    let mut last_log_move = Instant::now();
     while app.is_running() {
         session.terminal.draw(|frame| {
             render_with_states(
@@ -53,7 +57,12 @@ pub fn run(app: &mut App, source: &mut impl HistorySource) -> io::Result<()> {
                 &mut caches,
             );
         })?;
-        if event::poll(Duration::from_millis(250))? {
+        let timeout = if app.has_pending_preview() {
+            PREVIEW_DELAY.saturating_sub(last_log_move.elapsed())
+        } else {
+            Duration::from_millis(250)
+        };
+        if event::poll(timeout)? {
             match event::read()? {
                 Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
                     if let Some(key) = translate_key(key_event) {
@@ -62,7 +71,11 @@ pub fn run(app: &mut App, source: &mut impl HistorySource) -> io::Result<()> {
                             ratatui::layout::Rect::new(0, 0, size.width, size.height),
                             app,
                         ));
-                        app.handle_key(key, source);
+                        let selected = app.log_state().selected();
+                        app.handle_interactive_key(key, source);
+                        if app.has_pending_preview() && app.log_state().selected() != selected {
+                            last_log_move = Instant::now();
+                        }
                         if let Some(request) = app.take_editor_request() {
                             session.suspend()?;
                             let result = request.run();
@@ -73,6 +86,8 @@ pub fn run(app: &mut App, source: &mut impl HistorySource) -> io::Result<()> {
                 }
                 _ => {}
             }
+        } else if last_log_move.elapsed() >= PREVIEW_DELAY {
+            app.load_pending_preview(source);
         }
     }
     Ok(())
@@ -244,8 +259,15 @@ fn render_with_states(
     match app.screen() {
         Screen::Log => {
             let log = app.log_state();
-            let items: Vec<_> = log
-                .records()
+            let panes = if log.preview_visible() {
+                content_panes(chunks[0], app.split_ratio())
+            } else {
+                [chunks[0], ratatui::layout::Rect::default()]
+            };
+            let selected = (!log.records().is_empty()).then_some(log.selected());
+            let (range, selected, offset) =
+                list_window(log.records().len(), selected, log_state.offset(), panes[0]);
+            let items: Vec<_> = log.records()[range]
                 .iter()
                 .map(|record| {
                     ListItem::new(scrolled_line(
@@ -259,14 +281,11 @@ fn render_with_states(
                 .block(pane_block(" gitlsd log ", !log.preview_focused()))
                 .highlight_symbol("> ")
                 .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-            log_state.select(if log.records().is_empty() {
-                None
-            } else {
-                Some(log.selected())
-            });
+            *log_state.offset_mut() = 0;
+            log_state.select(selected);
+            frame.render_stateful_widget(list, panes[0], log_state);
+            *log_state.offset_mut() = offset;
             if log.preview_visible() {
-                let panes = content_panes(chunks[0], app.split_ratio());
-                frame.render_stateful_widget(list, panes[0], log_state);
                 let preview = caches.preview.visible_lines(
                     app.log_state().preview_lines(),
                     app.log_state().preview_revision(),
@@ -283,8 +302,6 @@ fn render_with_states(
                         .block(pane_block(" preview ", log.preview_focused())),
                     panes[1],
                 );
-            } else {
-                frame.render_stateful_widget(list, chunks[0], log_state);
             }
         }
         Screen::Help(help) => {

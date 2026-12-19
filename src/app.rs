@@ -3,8 +3,9 @@
 //! [`App`] owns persistent log state plus enum-scoped help, show, and status state,
 //! input modes, commands, shutdown intent, and loaded-diff file/chunk indexes and
 //! revisions built with explicit presentation rules, independent of terminal rendering.
-//! Editor actions become requests for
-//! the active frontend so terminal lifecycle stays outside the state machine.
+//! The interactive frontend can defer preview loads during log navigation.
+//! Editor actions become requests for the active frontend so terminal lifecycle
+//! stays outside the state machine.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -517,6 +518,7 @@ pub struct App {
     wrap_lines: bool,
     horizontal_viewport_width: usize,
     editor_request: Option<EditorRequest>,
+    preview_pending: bool,
 }
 
 impl App {
@@ -532,6 +534,7 @@ impl App {
             wrap_lines: false,
             horizontal_viewport_width: 1,
             editor_request: None,
+            preview_pending: false,
         }
     }
 
@@ -541,6 +544,7 @@ impl App {
     ///
     /// Returns an error if history cannot be loaded, except for an unborn repository.
     pub fn initialize(&mut self, source: &mut impl HistorySource) -> Result<(), GitError> {
+        self.preview_pending = false;
         match self.fetch_more(source) {
             Ok(()) => {}
             Err(GitError::Unborn) => {
@@ -556,6 +560,19 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: Key, source: &mut impl HistorySource) {
+        self.handle_key_with_preview_policy(key, source, false);
+    }
+
+    pub(crate) fn handle_interactive_key(&mut self, key: Key, source: &mut impl HistorySource) {
+        self.handle_key_with_preview_policy(key, source, true);
+    }
+
+    fn handle_key_with_preview_policy(
+        &mut self,
+        key: Key,
+        source: &mut impl HistorySource,
+        defer_preview: bool,
+    ) {
         if self.config.action_for(&key) == Some(Action::Global(GlobalAction::Quit)) {
             self.dispatch(Action::Global(GlobalAction::Quit), source);
             return;
@@ -593,6 +610,7 @@ impl App {
                         && self.log.preview_visible
                         && self.selected_record().is_some()
                     {
+                        self.load_pending_preview(source);
                         self.log.preview_focused = true;
                     } else {
                         match &mut self.screen {
@@ -612,7 +630,7 @@ impl App {
                     return;
                 }
                 if let Some(action) = self.config.action_for(&key) {
-                    self.dispatch(action, source);
+                    self.dispatch_with_preview_policy(action, source, defer_preview);
                 }
             }
         }
@@ -724,8 +742,17 @@ impl App {
     }
 
     pub fn dispatch(&mut self, action: Action, source: &mut impl HistorySource) {
+        self.dispatch_with_preview_policy(action, source, false);
+    }
+
+    fn dispatch_with_preview_policy(
+        &mut self,
+        action: Action,
+        source: &mut impl HistorySource,
+        defer_preview: bool,
+    ) {
         match action {
-            Action::Navigation(action) => self.dispatch_navigation(action, source),
+            Action::Navigation(action) => self.dispatch_navigation(action, source, defer_preview),
             Action::Search(action) => self.dispatch_search(action, source),
             Action::Global(action) => self.dispatch_global(action, source),
             Action::Preview(action) => self.dispatch_preview_action(action, source),
@@ -734,13 +761,18 @@ impl App {
         }
     }
 
-    fn dispatch_navigation(&mut self, action: NavigationAction, source: &mut impl HistorySource) {
+    fn dispatch_navigation(
+        &mut self,
+        action: NavigationAction,
+        source: &mut impl HistorySource,
+        defer_preview: bool,
+    ) {
         match self.active_pane() {
             ActivePane::Preview => self.dispatch_preview_navigation(action),
             ActivePane::Show(focus) => self.dispatch_show_navigation(action, focus),
             ActivePane::Status(focus) => self.dispatch_status_navigation(action, focus),
             ActivePane::Help => self.dispatch_help_navigation(action),
-            ActivePane::Log => self.dispatch_log_navigation(action, source),
+            ActivePane::Log => self.dispatch_log_navigation(action, source, defer_preview),
         }
     }
 
@@ -928,17 +960,17 @@ impl App {
         &mut self,
         action: NavigationAction,
         source: &mut impl HistorySource,
+        defer_preview: bool,
     ) {
+        let before = self.log.selected;
         match action {
             NavigationAction::NextFile
             | NavigationAction::PreviousFile
             | NavigationAction::NextChunk
             | NavigationAction::PreviousChunk => {}
             NavigationAction::MoveDown => self.move_down(source),
-            NavigationAction::MoveUp => self.move_up(source),
+            NavigationAction::MoveUp => self.log.selected = before.saturating_sub(1),
             NavigationAction::PageDown => {
-                let preview_visible = self.log.preview_visible;
-                self.log.preview_visible = false;
                 for _ in 0..10 {
                     let before = self.log.selected;
                     self.move_down(source);
@@ -946,24 +978,24 @@ impl App {
                         break;
                     }
                 }
-                self.log.preview_visible = preview_visible;
-                if preview_visible {
-                    self.reload_preview(source);
-                }
             }
-            NavigationAction::PageUp => {
-                let before = self.log.selected;
-                self.log.selected = self.log.selected.saturating_sub(10);
-                if self.log.selected != before {
-                    self.reload_preview(source);
-                }
-            }
+            NavigationAction::PageUp => self.log.selected = before.saturating_sub(10),
             NavigationAction::ScrollRight
             | NavigationAction::ScrollLeft
             | NavigationAction::ScrollRightFast
             | NavigationAction::ScrollLeftFast
             | NavigationAction::ScrollStart
             | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
+        }
+        if self.log.selected != before && self.log.preview_visible {
+            if defer_preview {
+                if !self.preview_pending {
+                    self.clear_preview();
+                    self.preview_pending = true;
+                }
+            } else {
+                self.reload_preview(source);
+            }
         }
     }
 
@@ -1363,7 +1395,6 @@ impl App {
         }
         if self.log.selected + 1 < self.log.records.len() {
             self.log.selected += 1;
-            self.reload_preview(source);
         }
         if !fetched_to_move && self.log.selected + 1 == self.log.records.len() && self.log.has_more
         {
@@ -1761,14 +1792,6 @@ impl App {
         }
     }
 
-    fn move_up(&mut self, source: &mut impl HistorySource) {
-        let before = self.log.selected;
-        self.log.selected = self.log.selected.saturating_sub(1);
-        if self.log.selected != before {
-            self.reload_preview(source);
-        }
-    }
-
     fn fetch_more(&mut self, source: &mut impl HistorySource) -> Result<(), GitError> {
         self.fetch_more_with_limit(source, self.config.batch_size)
     }
@@ -1891,14 +1914,29 @@ impl App {
         }
     }
 
-    fn reload_preview(&mut self, source: &mut impl HistorySource) {
-        if !self.log.preview_visible {
-            return;
+    pub(crate) fn has_pending_preview(&self) -> bool {
+        matches!(self.screen, Screen::Log) && self.log.preview_visible && self.preview_pending
+    }
+
+    pub(crate) fn load_pending_preview(&mut self, source: &mut impl HistorySource) {
+        if self.has_pending_preview() {
+            self.reload_preview(source);
         }
+    }
+
+    fn clear_preview(&mut self) {
         self.log.preview_offset = 0;
         self.log.preview_horizontal_offset = 0;
         self.log.preview_lines.clear();
         self.log.preview_revision = next_document_revision();
+    }
+
+    fn reload_preview(&mut self, source: &mut impl HistorySource) {
+        if !self.log.preview_visible {
+            return;
+        }
+        self.preview_pending = false;
+        self.clear_preview();
         let Some(id) = self.selected_record().map(|record| record.id.clone()) else {
             return;
         };
@@ -3088,6 +3126,51 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["id-0", "id-1", "id-2"]
         );
+    }
+
+    #[test]
+    fn interactive_log_navigation_loads_only_the_settled_preview() {
+        #[derive(Default)]
+        struct PreviewHistory {
+            loads: Vec<String>,
+        }
+
+        impl HistorySource for PreviewHistory {
+            fn load(&mut self, offset: usize, limit: usize) -> Result<Vec<CommitRecord>, GitError> {
+                Ok(records(20).into_iter().skip(offset).take(limit).collect())
+            }
+
+            fn load_preview(&mut self, id: &str) -> Result<Vec<String>, GitError> {
+                self.loads.push(id.into());
+                Ok(vec![id.into()])
+            }
+        }
+
+        let mut app = App::new(Config {
+            batch_size: 4,
+            ..Config::default()
+        });
+        let mut history = PreviewHistory::default();
+        app.initialize(&mut history).unwrap();
+
+        for key in [Key::Down, Key::PageDown, Key::Up] {
+            app.handle_interactive_key(key, &mut history);
+        }
+        assert_eq!(app.log.selected, 10);
+        assert!(app.has_pending_preview());
+        assert!(app.log.preview_lines.is_empty());
+        assert_eq!(history.loads, ["id-0"]);
+
+        app.load_pending_preview(&mut history);
+        app.load_pending_preview(&mut history);
+        assert_eq!(app.log.preview_lines, ["id-10"]);
+        assert_eq!(history.loads, ["id-0", "id-10"]);
+
+        app.handle_interactive_key(Key::Up, &mut history);
+        app.handle_interactive_key(Key::Enter, &mut history);
+        assert!(app.log.preview_focused);
+        assert_eq!(app.log.preview_lines, ["id-9"]);
+        assert_eq!(history.loads, ["id-0", "id-10", "id-9"]);
     }
 
     #[test]
