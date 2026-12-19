@@ -42,7 +42,7 @@ gitlsd feature/topic
 | `e` | Open the selected show or status file in the editor, keeping the view position |
 | Enter | Open selection; expand a focused diff full screen |
 
-Commands: `:help` (`:h`), `:goto <commit>` (`:gt <commit>`) in log mode, and `:quit` (`:q`). `:goto` accepts a full commit ID or commit ID prefix and loads additional history batches as needed.
+Commands: `:help` (`:h`), `:goto <commit>` (`:gt <commit>`) in log mode, and `:quit` (`:q`).
 
 ## Configuration
 

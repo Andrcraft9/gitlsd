@@ -1708,9 +1708,17 @@ impl App {
     }
 
     fn fetch_more(&mut self, source: &mut impl HistorySource) -> Result<(), GitError> {
-        let batch = source.load(self.log.next_offset, self.config.batch_size)?;
+        self.fetch_more_with_limit(source, self.config.batch_size)
+    }
+
+    fn fetch_more_with_limit(
+        &mut self,
+        source: &mut impl HistorySource,
+        limit: usize,
+    ) -> Result<(), GitError> {
+        let batch = source.load(self.log.next_offset, limit)?;
         self.log.next_offset += batch.len();
-        self.log.has_more = batch.len() == self.config.batch_size;
+        self.log.has_more = batch.len() == limit;
         if batch.is_empty() {
             self.log.has_more = false;
             return Ok(());
@@ -2093,9 +2101,12 @@ impl App {
                 && record.id[..commit.len()].eq_ignore_ascii_case(commit)
         };
         let mut found = self.log.records.iter().position(&matches);
+        // Growing batches bound repeated Git walks and deduplication to linear
+        // total work, while ordinary navigation keeps the configured batch size.
+        let mut limit = self.config.batch_size;
         while found.is_none() && self.log.has_more {
             let previous_length = self.log.records.len();
-            if let Err(error) = self.fetch_more(source) {
+            if let Err(error) = self.fetch_more_with_limit(source, limit) {
                 self.status = format!("Could not find commit `{commit}`: {error}");
                 return;
             }
@@ -2103,6 +2114,7 @@ impl App {
                 .iter()
                 .position(&matches)
                 .map(|index| previous_length + index);
+            limit = limit.saturating_mul(2);
         }
 
         if let Some(index) = found {
@@ -2597,6 +2609,55 @@ mod tests {
         assert_eq!(app.log.selected, 4);
         assert_eq!(app.log.records.len(), 6);
         assert_eq!(app.status, "Jumped to commit `id-4`");
+    }
+
+    #[test]
+    fn goto_deep_history_uses_geometrically_growing_batches() {
+        struct CountingHistory {
+            calls: Vec<(usize, usize)>,
+        }
+        impl HistorySource for CountingHistory {
+            fn load(&mut self, offset: usize, limit: usize) -> Result<Vec<CommitRecord>, GitError> {
+                self.calls.push((offset, limit));
+                Ok((offset..offset.saturating_add(limit).min(10_000))
+                    .map(|index| CommitRecord {
+                        id: format!("{index:040x}"),
+                        display: format!("Commit {index}"),
+                    })
+                    .collect())
+            }
+        }
+        let mut app = App::new(Config {
+            batch_size: 100,
+            ..Config::default()
+        });
+        let mut history = CountingHistory { calls: Vec::new() };
+        app.initialize(&mut history).unwrap();
+        app.submit_command(&format!("goto {:040x}", 9999), &mut history);
+
+        assert_eq!(app.log.selected, 9999);
+        assert_eq!(app.log.records.len(), 10_000);
+        assert!(!app.log.has_more);
+        assert_eq!(
+            history.calls,
+            vec![
+                (0, 100),
+                (100, 100),
+                (200, 200),
+                (400, 400),
+                (800, 800),
+                (1600, 1600),
+                (3200, 3200),
+                (6400, 6400),
+            ]
+        );
+        assert!(
+            app.log
+                .records
+                .iter()
+                .enumerate()
+                .all(|(index, record)| record.id == format!("{index:040x}"))
+        );
     }
 
     #[test]
