@@ -361,7 +361,8 @@ mod tests {
                 .contains("wrap=false\n")
         );
 
-        let config = Config::parse("bind x toggle-wrap\n", Path::new("debug.conf")).unwrap();
+        let config =
+            Config::parse("[bindings]\nx = \"toggle-wrap\"\n", Path::new("debug.toml")).unwrap();
         assert!(
             config
                 .help_lines()
@@ -377,7 +378,11 @@ mod tests {
 
     #[test]
     fn named_semicolon_key_is_scriptable() {
-        let config = Config::parse("bind semicolon quit\n", Path::new("debug.conf")).unwrap();
+        let config = Config::parse(
+            "[bindings]\nsemicolon = \"quit\"\n",
+            Path::new("debug.toml"),
+        )
+        .unwrap();
         let mut app = App::new(config);
         let snapshot = run_script(&mut app, &mut Empty, "semicolon").unwrap();
         assert!(snapshot.contains("running=false\n"));

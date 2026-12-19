@@ -18,15 +18,15 @@ pub struct Cli {
     )]
     pub branch: Option<String>,
 
-    /// Read configuration from this file instead of the default location.
+    /// Read TOML configuration from this file instead of the default location.
     #[arg(long, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
-    /// Create a default configuration file at the default location.
+    /// Create a default TOML configuration file at the default location.
     #[arg(long, conflicts_with_all = ["config", "create_config_delta"])]
     pub create_config: bool,
 
-    /// Create a delta configuration file at the default location.
+    /// Create a delta TOML configuration file at the default location.
     #[arg(long, conflicts_with_all = ["config", "create_config"])]
     pub create_config_delta: bool,
 

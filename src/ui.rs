@@ -1172,8 +1172,14 @@ mod tests {
                     ..StatusData::default()
                 };
                 let config = Config::parse(
-                    &format!("set log-split-ratio = 3:1\nset show-split-ratio = 3:1\nset status-split-ratio = 3:1\nset {mode}-split-ratio = 1:2"),
-                    std::path::Path::new("ratio.conf"),
+                    &["log", "show", "status"]
+                        .map(|name| {
+                            let ratio = if name == mode { "[1, 2]" } else { "[3, 1]" };
+                            let table = if name == "show" { "diff" } else { name };
+                            format!("[{table}]\nsplit-ratio = {ratio}")
+                        })
+                        .join("\n"),
+                    std::path::Path::new("ratio.toml"),
                 )
                 .unwrap();
                 let mut app = App::new(config);

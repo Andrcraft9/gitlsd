@@ -49,23 +49,39 @@ Commands: `:help` (`:h`), `:goto <commit>` (`:gt <commit>`) in log mode, and `:q
 
 ## Configuration
 
-gitlsd reads `$HOME/.config/gitlsd/config`; `--config PATH` selects another file.
-Use `--create-config` for the defaults or `--create-config-delta` for delta and
-VS Code. Existing files are never overwritten.
+gitlsd reads `$HOME/.config/gitlsd/config.toml`; `--config PATH` selects another
+TOML file. Use `--create-config` for the defaults or `--create-config-delta`
+for delta and VS Code. Existing files are never overwritten.
 
-Lines use `set NAME VALUE` or `bind KEY ACTION`. `=` is optional, `#` starts a
-comment, and quotes preserve spaces.
+```toml
+[core]
+editor = ["micro", "+line", "file"]
 
-```text
-set log = git log --oneline --decorate --all --first-parent
-set batch-size = 100
-set editor = micro +line file
-bind x quit
+[log]
+command = ["git", "log", "--oneline", "--decorate", "--all", "--first-parent"]
+batch-size = 100
+preview-command = ["git", "show", "--stat", "--patch", "--color=always"]
+
+[status]
+diff-command = ["git", "diff", "--color=always"]
+split-ratio = [1, 2]
+
+[diff]
+metadata-command = ["git", "show", "--no-patch", "--color=always"]
+command = ["git", "show", "--patch", "--format=", "--color=always"]
+split-ratio = [1, 2]
+filter-command = []
+
+[bindings]
+x = "quit"
 ```
 
-Settings cover view commands, batch size, split ratios, an optional diff filter,
-and the editor. `log` must produce one line per commit; `editor` must include
-`file` and `line`. Press `?` to inspect the active configuration.
+Omitted settings and bindings use defaults. Unknown settings are errors.
+Commands are argument arrays executed directly, without a shell.
+`log.command` must produce one line per commit, and `core.editor` must
+include `file` and `line` placeholders. `diff.filter-command` is shared by
+Diff, Status, and the log preview. An empty array disables filtering.
+Press `?` to inspect the active configuration.
 
 ## Deterministic debug interface
 

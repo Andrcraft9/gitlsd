@@ -3,7 +3,8 @@
 //! This module owns defaults, configuration discovery, creation and parsing, effective
 //! settings (including typed diff presentation recognition), and the mapping from
 //! physical [`Key`] values to domain-grouped application [`Action`] values. The grouped runtime vocabulary retains the
-//! same user-facing action names for configuration and effective help.
+//! same user-facing action names for configuration and effective help. The private
+//! file module converts between TOML and validated runtime settings.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -13,6 +14,8 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+
+mod file;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Action {
@@ -562,6 +565,7 @@ impl Config {
             ConfigError::new(directory.display().to_string(), error.to_string())
         })?;
 
+        let contents = config.file_contents(&path)?;
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -574,7 +578,7 @@ impl Config {
                 ));
             }
         };
-        file.write_all(config.file_contents().as_bytes())
+        file.write_all(contents.as_bytes())
             .map_err(|error| ConfigError::new(path.display().to_string(), error.to_string()))?;
         Ok(CreateDefaultConfig::Created(path))
     }
@@ -617,226 +621,7 @@ impl Config {
     ///
     /// Returns an error for invalid syntax, settings, commands, or key bindings.
     pub fn parse(contents: &str, source: &Path) -> Result<Self, ConfigError> {
-        let mut config = Self {
-            source: Some(source.to_path_buf()),
-            ..Self::default()
-        };
-        for (index, line) in contents.lines().enumerate() {
-            let location = format!("{}:{}", source.display(), index + 1);
-            let tokens = tokenize(line).map_err(|reason| ConfigError::new(&location, reason))?;
-            if tokens.is_empty() {
-                continue;
-            }
-            match tokens[0].as_str() {
-                "set" => config.parse_set(&tokens[1..], &location)?,
-                "bind" => config.parse_bind(&tokens[1..], &location)?,
-                directive => {
-                    return Err(ConfigError::new(
-                        location,
-                        format!("unknown directive `{directive}`; expected `set` or `bind`"),
-                    ));
-                }
-            }
-        }
-        Ok(config)
-    }
-
-    fn parse_set(&mut self, input: &[String], location: &str) -> Result<(), ConfigError> {
-        let input = without_optional_separator(input);
-        let Some((name, values)) = input.split_first() else {
-            return Err(ConfigError::new(location, "`set` requires a setting name"));
-        };
-        match name.as_str() {
-            "log" => {
-                if values.get(..2) != Some(&["git".to_owned(), "log".to_owned()]) {
-                    return Err(ConfigError::new(
-                        location,
-                        "required form: `set log git log <options>`",
-                    ));
-                }
-                validate_log(values).map_err(|reason| ConfigError::new(location, reason))?;
-                self.log_command = values.to_vec();
-            }
-            "log-split-ratio" | "show-split-ratio" | "status-split-ratio" => {
-                let ratio = values.first().filter(|_| values.len() == 1)
-                    .and_then(|value| value.split_once(':'))
-                    .and_then(|(first, second)| {
-                        Some((first.parse::<u16>().ok()?, second.parse::<u16>().ok()?))
-                    })
-                    .filter(|(first, second)| *first > 0 && *second > 0)
-                    .ok_or_else(|| ConfigError::new(
-                        location,
-                        format!("`set {name}` requires two positive integers from 1 to 65535 separated by `:` (for example, 1:2)"),
-                    ))?;
-                match name.as_str() {
-                    "log-split-ratio" => self.log_split_ratio = ratio,
-                    "show-split-ratio" => self.show_split_ratio = ratio,
-                    "status-split-ratio" => self.status_split_ratio = ratio,
-                    _ => unreachable!(),
-                }
-            }
-            "batch-size" => {
-                if values.len() != 1 {
-                    return Err(ConfigError::new(
-                        location,
-                        "`set batch-size` requires one positive integer",
-                    ));
-                }
-                self.batch_size = values[0].parse().map_err(|_| {
-                    ConfigError::new(location, "batch size must be a positive integer")
-                })?;
-                if self.batch_size == 0 {
-                    return Err(ConfigError::new(
-                        location,
-                        "batch size must be greater than zero",
-                    ));
-                }
-            }
-            "preview" => {
-                validate_show(values, "preview", location)?;
-                self.preview_command = values.to_vec();
-            }
-            "show-commit" => {
-                validate_show(values, "show-commit", location)?;
-                self.show_commit_command = values.to_vec();
-            }
-            "show" => {
-                validate_show(values, "show", location)?;
-                self.show_command = values.to_vec();
-            }
-            "diff-filter" => {
-                if values.first().is_some_and(String::is_empty)
-                    || values.iter().any(|value| value.contains('\0'))
-                {
-                    return Err(ConfigError::new(
-                        location,
-                        "diff-filter requires a nonempty executable and arguments without NUL bytes",
-                    ));
-                }
-                self.diff_filter = (!values.is_empty()).then(|| values.to_vec());
-            }
-            name if name.starts_with("diff-filter-") => {
-                self.parse_diff_presentation(name, values, location)?;
-            }
-            "editor" => {
-                self.parse_editor(values, location)?;
-            }
-            "status-diff" => {
-                validate_status_diff(values, location)?;
-                self.status_diff_command = values.to_vec();
-            }
-            _ => {
-                return Err(ConfigError::new(
-                    location,
-                    format!("unknown setting `{name}`"),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn parse_editor(&mut self, values: &[String], location: &str) -> Result<(), ConfigError> {
-        if values.first().is_none_or(String::is_empty)
-            || values.iter().any(|value| value.contains('\0'))
-        {
-            return Err(ConfigError::new(
-                location,
-                "editor requires a nonempty executable and arguments without NUL bytes",
-            ));
-        }
-        if !values.iter().any(|value| editor_placeholder(value, "file"))
-            || !values.iter().any(|value| editor_placeholder(value, "line"))
-        {
-            return Err(ConfigError::new(
-                location,
-                "editor requires both file and line placeholders",
-            ));
-        }
-        self.editor_command = values.to_vec();
-        Ok(())
-    }
-
-    fn parse_diff_presentation(
-        &mut self,
-        name: &str,
-        values: &[String],
-        location: &str,
-    ) -> Result<(), ConfigError> {
-        if values
-            .iter()
-            .any(|value| value.chars().any(char::is_control))
-        {
-            return Err(ConfigError::new(
-                location,
-                "diff recognition settings cannot contain control characters",
-            ));
-        }
-        let name = &name["diff-filter-".len()..];
-        if name == "line-separators" {
-            if values.len() != 2 || values.iter().any(String::is_empty) || values[0] == values[1] {
-                return Err(ConfigError::new(
-                    location,
-                    "line-separators requires two nonempty, distinct strings",
-                ));
-            }
-            self.diff_presentation.line_separators = Some([values[0].clone(), values[1].clone()]);
-        } else {
-            if values.len() != 1 {
-                return Err(ConfigError::new(
-                    location,
-                    "diff recognition setting requires one string (which may be empty)",
-                ));
-            }
-            let value = values[0].clone();
-            match name {
-                "file-added-label" => self.diff_presentation.file_added_label = Some(value),
-                "file-modified-label" => {
-                    self.diff_presentation.file_modified_label = Some(value);
-                }
-                "file-removed-label" => {
-                    self.diff_presentation.file_removed_label = Some(value);
-                }
-                "file-renamed-label" => {
-                    self.diff_presentation.file_renamed_label = Some(value);
-                }
-                "file-copied-label" => {
-                    self.diff_presentation.file_copied_label = Some(value);
-                }
-                "hunk-label" => self.diff_presentation.hunk_label = Some(value),
-                "decoration-chars" => self.diff_presentation.decoration_chars = value,
-                _ => {
-                    return Err(ConfigError::new(
-                        location,
-                        format!("unknown setting `diff-filter-{name}`"),
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn parse_bind(&mut self, input: &[String], location: &str) -> Result<(), ConfigError> {
-        let input = without_optional_separator(input);
-        if input.len() != 2 {
-            return Err(ConfigError::new(
-                location,
-                "`bind` requires exactly a key and an action",
-            ));
-        }
-        let key: Key = input[0]
-            .parse()
-            .map_err(|reason: String| ConfigError::new(location, reason))?;
-        if matches!(key, Key::Enter | Key::Backspace) {
-            return Err(ConfigError::new(
-                location,
-                "enter and backspace are reserved for text entry",
-            ));
-        }
-        let action = input[1]
-            .parse()
-            .map_err(|reason: String| ConfigError::new(location, reason))?;
-        self.bindings.insert(key, action);
-        Ok(())
+        file::parse(contents, source)
     }
 
     #[must_use]
@@ -847,14 +632,7 @@ impl Config {
     #[must_use]
     pub fn help_lines(&self) -> Vec<String> {
         let mut lines = vec![
-            format!(
-                "setting.log={}",
-                self.log_command
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
+            format!("setting.log={}", format_arguments(&self.log_command)),
             format!("setting.batch-size={}", self.batch_size),
             format!(
                 "setting.log-split-ratio={}:{}",
@@ -870,54 +648,22 @@ impl Config {
             ),
             format!(
                 "setting.diff-filter={}",
-                self.diff_filter
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                format_arguments(self.diff_filter.as_deref().unwrap_or_default())
             ),
             format!(
                 "setting.preview={}",
-                self.preview_command
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                format_arguments(&self.preview_command)
             ),
             format!(
                 "setting.show-commit={}",
-                self.show_commit_command
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                format_arguments(&self.show_commit_command)
             ),
-            format!(
-                "setting.show={}",
-                self.show_command
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
+            format!("setting.show={}", format_arguments(&self.show_command)),
             format!(
                 "setting.status-diff={}",
-                self.status_diff_command
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                format_arguments(&self.status_diff_command)
             ),
-            format!(
-                "setting.editor={}",
-                self.editor_command
-                    .iter()
-                    .map(|argument| quote_argument(argument))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
+            format!("setting.editor={}", format_arguments(&self.editor_command)),
             format!(
                 "setting.config={}",
                 self.source
@@ -939,78 +685,10 @@ impl Config {
         lines
     }
 
-    fn file_contents(&self) -> String {
-        let mut lines = vec![
-            format!("set log = {}", format_arguments(&self.log_command)),
-            format!("set batch-size = {}", self.batch_size),
-            format!(
-                "set log-split-ratio = {}:{}",
-                self.log_split_ratio.0, self.log_split_ratio.1
-            ),
-            format!(
-                "set show-split-ratio = {}:{}",
-                self.show_split_ratio.0, self.show_split_ratio.1
-            ),
-            format!(
-                "set status-split-ratio = {}:{}",
-                self.status_split_ratio.0, self.status_split_ratio.1
-            ),
-            format!("set preview = {}", format_arguments(&self.preview_command)),
-            format!(
-                "set show-commit = {}",
-                format_arguments(&self.show_commit_command)
-            ),
-            format!("set show = {}", format_arguments(&self.show_command)),
-            format!(
-                "set status-diff = {}",
-                format_arguments(&self.status_diff_command)
-            ),
-            format!(
-                "set diff-filter = {}",
-                format_arguments(self.diff_filter.as_deref().unwrap_or_default())
-            ),
-            format!("set editor = {}", format_arguments(&self.editor_command)),
-        ];
-        for (name, values) in self.diff_presentation.settings() {
-            lines.push(format!(
-                "set diff-filter-{name} = {}",
-                format_arguments(&values)
-            ));
-        }
-        lines.extend(
-            self.bindings
-                .iter()
-                .map(|(key, action)| format!("bind {} = {}", key.display(), action.name())),
-        );
-        format!("{}\n", lines.join("\n"))
+    fn file_contents(&self, path: &Path) -> Result<String, ConfigError> {
+        file::serialize(self)
+            .map_err(|error| ConfigError::new(path.display().to_string(), error.to_string()))
     }
-}
-
-fn editor_placeholder(argument: &str, name: &str) -> bool {
-    argument == name
-        || argument == format!("+{name}")
-        || argument == "file:line"
-        || argument.contains(&format!("{{{name}}}"))
-}
-
-fn validate_show(arguments: &[String], setting: &str, location: &str) -> Result<(), ConfigError> {
-    if arguments.get(..2) != Some(&["git".to_owned(), "show".to_owned()]) {
-        return Err(ConfigError::new(
-            location,
-            format!("required form: `set {setting} git show <options>`"),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_status_diff(arguments: &[String], location: &str) -> Result<(), ConfigError> {
-    if arguments.get(..2) != Some(&["git".to_owned(), "diff".to_owned()]) {
-        return Err(ConfigError::new(
-            location,
-            "required form: `set status-diff git diff <options>`",
-        ));
-    }
-    Ok(())
 }
 
 fn validate_log(arguments: &[String]) -> Result<(), String> {
@@ -1094,7 +772,7 @@ fn validate_log(arguments: &[String]) -> Result<(), String> {
         }
     }
     if !one_line {
-        return Err("multiline default format is incompatible; add `--oneline` or a one-line `--format` to `set log git log <options>`".into());
+        return Err("multiline default format is incompatible; add `--oneline` or a one-line `--format` to `command` in `[log]`".into());
     }
     Ok(())
 }
@@ -1127,25 +805,14 @@ fn validate_log_format(format: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn without_optional_separator(input: &[String]) -> Vec<String> {
-    let mut output = input.to_vec();
-    if output.get(1).map(String::as_str) == Some("=") {
-        output.remove(1);
-    }
-    output
-}
-
 fn default_path() -> Option<PathBuf> {
     env::var_os("HOME")
         .filter(|home| !home.is_empty())
-        .map(|home| PathBuf::from(home).join(".config/gitlsd/config"))
+        .map(|home| PathBuf::from(home).join(".config/gitlsd/config.toml"))
 }
 
 fn quote_argument(argument: &str) -> String {
-    format!(
-        "\"{}\"",
-        argument.replace('\\', "\\\\").replace('"', "\\\"")
-    )
+    format!("{argument:?}")
 }
 
 fn format_arguments(arguments: &[String]) -> String {
@@ -1156,70 +823,21 @@ fn format_arguments(arguments: &[String]) -> String {
         .join(" ")
 }
 
-fn tokenize(line: &str) -> Result<Vec<String>, String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote = None;
-    let mut escaped = false;
-    let mut token_started = false;
-    for character in line.chars() {
-        if escaped {
-            current.push(character);
-            escaped = false;
-            token_started = true;
-            continue;
-        }
-        if character == '\\' && quote != Some('\'') {
-            escaped = true;
-            token_started = true;
-            continue;
-        }
-        if let Some(delimiter) = quote {
-            if character == delimiter {
-                quote = None;
-            } else {
-                current.push(character);
-            }
-            continue;
-        }
-        match character {
-            '\'' | '"' => {
-                quote = Some(character);
-                token_started = true;
-            }
-            '#' => break,
-            value if value.is_whitespace() => {
-                if token_started {
-                    tokens.push(std::mem::take(&mut current));
-                    token_started = false;
-                }
-            }
-            _ => {
-                current.push(character);
-                token_started = true;
-            }
-        }
-    }
-    if escaped {
-        return Err("trailing escape".into());
-    }
-    if quote.is_some() {
-        return Err("unterminated quote".into());
-    }
-    if token_started {
-        tokens.push(current);
-    }
-    Ok(tokens)
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
     fn presentation_settings_preserve_empty_labels_unicode_and_delimiters() {
         let config = Config::parse(
-            "set diff-filter-file-modified-label = \"\"\nset diff-filter-file-added-label = \"新增：\"\nset diff-filter-hunk-label = \"区块 \"\nset diff-filter-decoration-chars = \"◆┃\"\nset diff-filter-line-separators = \" :: \" \" → \"\n",
-            Path::new("presentation.conf"),
-        ).unwrap();
+            r#"[diff]
+filter-file-modified-label = ""
+filter-file-added-label = "新增："
+filter-hunk-label = "区块 "
+filter-decoration-chars = "◆┃"
+filter-line-separators = [" :: ", " → "]
+"#,
+            Path::new("presentation.toml"),
+        )
+        .unwrap();
         assert_eq!(
             config.diff_presentation.file_modified_label.as_deref(),
             Some("")
@@ -1229,7 +847,11 @@ mod tests {
             Some("新增：")
         );
         assert!(config.diff_presentation.file_removed_label.is_none());
-        let parsed = Config::parse(&config.file_contents(), Path::new("roundtrip.conf")).unwrap();
+        let parsed = Config::parse(
+            &config.file_contents(Path::new("roundtrip.toml")).unwrap(),
+            Path::new("roundtrip.toml"),
+        )
+        .unwrap();
         assert_eq!(parsed.diff_presentation, config.diff_presentation);
         assert!(
             config
@@ -1245,31 +867,25 @@ mod tests {
     #[test]
     fn malformed_presentation_settings_are_rejected() {
         for setting in [
-            "file-added-label",
-            "file-modified-label a b",
-            "file-removed-label a b",
-            "file-renamed-label",
-            "file-copied-label",
-            "hunk-label",
-            "decoration-chars a b",
-            "line-separators",
-            "line-separators a",
-            "line-separators a b c",
-            "line-separators \"\" b",
-            "line-separators a a",
-            "hunk-label \"a\tb\"",
-            "decoration-chars \"a\x1bb\"",
-            "file-added-label \"a\rb\"",
-            "unknown x",
+            r#"file-added-label = ["a", "b"]"#,
+            "file-modified-label = 1",
+            r#"decoration-chars = ["◆"]"#,
+            r#"line-separators = ["a"]"#,
+            r#"line-separators = ["a", "b", "c"]"#,
+            r#"line-separators = ["", "b"]"#,
+            r#"line-separators = ["a", "a"]"#,
+            r#"hunk-label = "a\tb""#,
+            r#"decoration-chars = "a\u001Bb""#,
+            r#"file-added-label = "a\rb""#,
+            r#"unknown = "x""#,
         ] {
-            assert!(
-                Config::parse(
-                    &format!("set diff-filter-{setting}\n"),
-                    Path::new("bad.conf")
-                )
-                .is_err(),
-                "{setting}"
-            );
+            let error = Config::parse(
+                &format!("[diff]\nfilter-{setting}\n"),
+                Path::new("bad.toml"),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.starts_with("bad.toml:2:"), "{setting}: {error}");
         }
     }
 
@@ -1284,7 +900,7 @@ mod tests {
         ] {
             assert_eq!(default.action_for(&key), Some(Action::Navigation(action)));
         }
-        let config = Config::parse("bind shift-down next-file\nbind shift-up previous-file\nbind x next-chunk\nbind y previous-chunk\n", Path::new("chunks.conf")).unwrap();
+        let config = Config::parse("[bindings]\nshift-down = \"next-file\"\nshift-up = \"previous-file\"\nx = \"next-chunk\"\ny = \"previous-chunk\"\n", Path::new("chunks.toml")).unwrap();
         assert_eq!(
             config.action_for(&Key::ShiftDown),
             Some(Action::Navigation(NavigationAction::NextFile))
@@ -1301,7 +917,11 @@ mod tests {
             config.action_for(&Key::Char('y')),
             Some(Action::Navigation(NavigationAction::PreviousChunk))
         );
-        let parsed = Config::parse(&config.file_contents(), Path::new("roundtrip.conf")).unwrap();
+        let parsed = Config::parse(
+            &config.file_contents(Path::new("roundtrip.toml")).unwrap(),
+            Path::new("roundtrip.toml"),
+        )
+        .unwrap();
         assert_eq!(parsed.bindings, config.bindings);
         assert!(config.help_lines().contains(&"binding.x=next-chunk".into()));
     }
@@ -1317,7 +937,8 @@ mod tests {
             config.action_for(&Key::Char('R')),
             Some(Action::Status(StatusAction::Revert))
         );
-        let config = Config::parse("bind x refresh", Path::new("refresh.conf")).unwrap();
+        let config =
+            Config::parse("[bindings]\nx = \"refresh\"", Path::new("refresh.toml")).unwrap();
         assert_eq!(
             config.action_for(&Key::Char('x')),
             Some(Action::Global(GlobalAction::Refresh))
@@ -1333,18 +954,21 @@ mod tests {
     #[test]
     fn split_ratios_parse_independently_round_trip_and_appear_in_help() {
         let defaults = Config::default();
-        for setting in ["log-split-ratio", "show-split-ratio", "status-split-ratio"] {
-            for ratio in ["1:2", "3:1", "65535:65535"] {
-                let config =
-                    Config::parse(&format!("set {setting} = {ratio}"), Path::new("ratio.conf"))
-                        .unwrap();
-                let expected = ratio
-                    .split_once(':')
-                    .map(|(a, b)| (a.parse::<u16>().unwrap(), b.parse::<u16>().unwrap()))
-                    .unwrap();
+        for (table, help_name) in [
+            ("log", "log-split-ratio"),
+            ("diff", "show-split-ratio"),
+            ("status", "status-split-ratio"),
+        ] {
+            for expected in [(1_u16, 2_u16), (3, 1), (65535, 65535)] {
+                let (left, right) = expected;
+                let config = Config::parse(
+                    &format!("[{table}]\nsplit-ratio = [{left}, {right}]"),
+                    Path::new("ratio.toml"),
+                )
+                .unwrap();
                 assert_eq!(
                     config.log_split_ratio,
-                    if setting == "log-split-ratio" {
+                    if table == "log" {
                         expected
                     } else {
                         defaults.log_split_ratio
@@ -1352,7 +976,7 @@ mod tests {
                 );
                 assert_eq!(
                     config.show_split_ratio,
-                    if setting == "show-split-ratio" {
+                    if table == "diff" {
                         expected
                     } else {
                         defaults.show_split_ratio
@@ -1360,42 +984,43 @@ mod tests {
                 );
                 assert_eq!(
                     config.status_split_ratio,
-                    if setting == "status-split-ratio" {
+                    if table == "status" {
                         expected
                     } else {
                         defaults.status_split_ratio
                     }
                 );
-                let parsed =
-                    Config::parse(&config.file_contents(), Path::new("roundtrip.conf")).unwrap();
+                let parsed = Config::parse(
+                    &config.file_contents(Path::new("roundtrip.toml")).unwrap(),
+                    Path::new("roundtrip.toml"),
+                )
+                .unwrap();
                 assert_eq!(parsed.log_split_ratio, config.log_split_ratio);
                 assert_eq!(parsed.show_split_ratio, config.show_split_ratio);
                 assert_eq!(parsed.status_split_ratio, config.status_split_ratio);
                 assert!(
                     config
                         .help_lines()
-                        .contains(&format!("setting.{setting}={ratio}"))
+                        .contains(&format!("setting.{help_name}={left}:{right}"))
                 );
             }
             for ratio in [
-                "",
-                "1",
-                "0:1",
-                "1:0",
-                "-1:2",
-                "1:2:3",
-                "1:2 extra",
-                "65536:1",
-                "1.5:2",
+                "[]",
+                "[1]",
+                "[0, 1]",
+                "[1, 0]",
+                "[-1, 2]",
+                "[1, 2, 3]",
+                "[65536, 1]",
+                "[1.5, 2]",
             ] {
                 let error = Config::parse(
-                    &format!("# comment\nset {setting} = {ratio}"),
-                    Path::new("ratio.conf"),
+                    &format!("[{table}]\nsplit-ratio = {ratio}"),
+                    Path::new("ratio.toml"),
                 )
                 .unwrap_err()
                 .to_string();
-                assert!(error.starts_with("ratio.conf:2:"), "{error}");
-                assert!(error.contains("two positive integers"), "{error}");
+                assert!(error.starts_with("ratio.toml:2:"), "{error}");
             }
         }
     }
@@ -1403,7 +1028,11 @@ mod tests {
     #[test]
     fn default_config_file_round_trips() {
         let default = Config::default();
-        let parsed = Config::parse(&default.file_contents(), Path::new("default.conf")).unwrap();
+        let parsed = Config::parse(
+            &default.file_contents(Path::new("roundtrip.toml")).unwrap(),
+            Path::new("default.toml"),
+        )
+        .unwrap();
 
         assert_eq!(parsed.log_command, default.log_command);
         assert_eq!(parsed.preview_command, default.preview_command);
@@ -1422,7 +1051,11 @@ mod tests {
     #[test]
     fn delta_config_file_round_trips() {
         let delta = Config::delta();
-        let parsed = Config::parse(&delta.file_contents(), Path::new("delta.conf")).unwrap();
+        let parsed = Config::parse(
+            &delta.file_contents(Path::new("roundtrip.toml")).unwrap(),
+            Path::new("delta.toml"),
+        )
+        .unwrap();
 
         assert_eq!(parsed.preview_command, delta.preview_command);
         assert_eq!(parsed.diff_filter, delta.diff_filter);
@@ -1441,8 +1074,8 @@ mod tests {
         );
 
         let config = Config::parse(
-            "set editor = code -g --goto file:line\nbind v open-editor\n",
-            Path::new("editor.conf"),
+            "[core]\neditor = [\"code\", \"-g\", \"--goto\", \"file:line\"]\n[bindings]\nv = \"open-editor\"\n",
+            Path::new("editor.toml"),
         )
         .unwrap();
         assert_eq!(config.editor_command, ["code", "-g", "--goto", "file:line"]);
@@ -1459,15 +1092,18 @@ mod tests {
 
     #[test]
     fn editor_rejects_an_empty_command() {
-        let error = Config::parse("set editor =\n", Path::new("editor.conf"))
+        let error = Config::parse("[core]\neditor = []\n", Path::new("editor.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains("editor requires a nonempty executable"));
-        let error = Config::parse("set editor = '' file line\n", Path::new("editor.conf"))
-            .unwrap_err()
-            .to_string();
+        let error = Config::parse(
+            "[core]\neditor = [\"\", \"file\", \"line\"]\n",
+            Path::new("editor.toml"),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("editor requires a nonempty executable"));
-        let error = Config::parse("set editor = vim\n", Path::new("editor.conf"))
+        let error = Config::parse("[core]\neditor = [\"vim\"]\n", Path::new("editor.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains("requires both file and line placeholders"));
@@ -1475,7 +1111,7 @@ mod tests {
 
     #[test]
     fn optional_diff_filter_parses_disables_and_round_trips() {
-        let path = Path::new("filter.conf");
+        let path = Path::new("filter.toml");
         assert!(Config::default().diff_filter.is_none());
         assert!(
             Config::default()
@@ -1483,40 +1119,53 @@ mod tests {
                 .contains(&"setting.diff-filter=".into())
         );
         let config = Config::parse(
-            r##"set diff-filter = "custom filter" "quoted argument" "" "#literal""##,
+            r##"[diff]
+filter-command = ["custom filter", "quoted argument", "", "#literal", "a\"b", 'C:\path']"##,
             path,
         )
         .unwrap();
         let arguments = config.diff_filter.as_ref().unwrap();
         assert_eq!(
             arguments,
-            &["custom filter", "quoted argument", "", "#literal"]
+            &[
+                "custom filter",
+                "quoted argument",
+                "",
+                "#literal",
+                "a\"b",
+                r"C:\path"
+            ]
         );
         let help = config
             .help_lines()
             .into_iter()
             .find(|line| line.starts_with("setting.diff-filter="))
             .unwrap();
-        let value = help.strip_prefix("setting.diff-filter=").unwrap();
         assert_eq!(
-            Config::parse(&format!("set diff-filter = {value}"), path)
+            help,
+            r##"setting.diff-filter="custom filter" "quoted argument" "" "#literal" "a\"b" "C:\\path""##
+        );
+        assert_eq!(
+            Config::parse(&config.file_contents(path).unwrap(), path)
                 .unwrap()
                 .diff_filter,
             config.diff_filter
         );
         assert!(
-            Config::parse("set diff-filter = cat\nset diff-filter =", path)
+            Config::parse("[diff]\nfilter-command = []", path)
                 .unwrap()
                 .diff_filter
                 .is_none()
         );
         for malformed in [
-            "set diff-filter = ''",
-            "set diff-filter = 'unterminated",
-            "set diff-filter = cat \0",
+            r#"[diff]
+filter-command = [""]"#,
+            "[diff]\nfilter-command = ['unterminated",
+            r#"[diff]
+filter-command = ["cat", "\u0000"]"#,
         ] {
             let error = Config::parse(malformed, path).unwrap_err().to_string();
-            assert!(error.starts_with("filter.conf:1:"), "{error}");
+            assert!(error.starts_with("filter.toml:2:"), "{error}");
         }
     }
     use super::*;
@@ -1524,8 +1173,15 @@ mod tests {
     #[test]
     fn parses_settings_bindings_quotes_and_comments() {
         let config = Config::parse(
-            "set log = git log --oneline --all --author 'Grace Hopper' '' = # comment\nset batch-size 7\nbind x move-down\nbind = quit\nbind semicolon = help",
-            Path::new("sample.conf"),
+            r#"[log]
+command = ["git", "log", "--oneline", "--all", "--author", "Grace Hopper", "", "="] # comment
+batch-size = 7
+[bindings]
+x = "move-down"
+"=" = "quit"
+semicolon = "help"
+"#,
+            Path::new("sample.toml"),
         )
         .unwrap();
 
@@ -1564,8 +1220,8 @@ mod tests {
     #[test]
     fn parses_show_commands_and_action_with_reversible_help() {
         let config = Config::parse(
-            "set show-commit = git show --format='%H' --no-patch\nset show git show --patch --format=\nbind x show-mode\n",
-            Path::new("sample.conf"),
+            "[diff]\nmetadata-command = [\"git\", \"show\", \"--format=%H\", \"--no-patch\"]\ncommand = [\"git\", \"show\", \"--patch\", \"--format=\"]\n[bindings]\nx = \"show-mode\"\n",
+            Path::new("sample.toml"),
         )
         .unwrap();
 
@@ -1595,8 +1251,8 @@ mod tests {
     #[test]
     fn parses_status_diff_and_status_actions() {
         let config = Config::parse(
-            "set status-diff = git diff --stat\nbind tab status-switch-group\nbind x status-toggle-stage\n",
-            Path::new("sample.conf"),
+            "[status]\ndiff-command = [\"git\", \"diff\", \"--stat\"]\n[bindings]\ntab = \"status-switch-group\"\nx = \"status-toggle-stage\"\n",
+            Path::new("sample.toml"),
         )
         .unwrap();
         assert_eq!(config.status_diff_command, ["git", "diff", "--stat"]);
@@ -1618,8 +1274,8 @@ mod tests {
     #[test]
     fn horizontal_bindings_are_available_by_default_and_configurable() {
         let config = Config::parse(
-            "bind x scroll-right\nbind y scroll-left\n",
-            Path::new("sample.conf"),
+            "[bindings]\nx = \"scroll-right\"\ny = \"scroll-left\"\n",
+            Path::new("sample.toml"),
         )
         .unwrap();
         assert_eq!(
@@ -1713,39 +1369,115 @@ mod tests {
     }
 
     #[test]
-    fn invalid_directive_reports_file_and_line() {
-        let error = Config::parse("set batch-size 0", Path::new("bad.conf")).unwrap_err();
+    fn invalid_batch_size_reports_file_and_location() {
+        let error = Config::parse("[log]\nbatch-size = 0", Path::new("bad.toml")).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "bad.conf:1: batch size must be greater than zero"
+            "bad.toml:2:14: batch size must be greater than zero"
         );
     }
 
     #[test]
     fn invalid_preview_command_reports_file_and_line() {
-        let error =
-            Config::parse("set preview git log --oneline", Path::new("bad.conf")).unwrap_err();
+        let error = Config::parse(
+            r#"[log]
+preview-command = ["git", "log", "--oneline"]"#,
+            Path::new("bad.toml"),
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
-            "bad.conf:1: required form: `set preview git show <options>`"
+            r#"bad.toml:2:19: required form: `log.preview-command = ["git", "show", ...]`"#
         );
     }
 
     #[test]
     fn invalid_show_commands_report_file_and_line() {
-        for (setting, message) in [
-            (
-                "show-commit",
-                "required form: `set show-commit git show <options>`",
-            ),
-            ("show", "required form: `set show git show <options>`"),
+        for setting in [
+            "diff.metadata-command",
+            "diff.command",
+            "status.diff-command",
         ] {
             let error = Config::parse(
-                &format!("set {setting} git log --oneline"),
-                Path::new("bad.conf"),
+                &format!(r#"{setting} = ["git", "log", "--oneline"]"#),
+                Path::new("bad.toml"),
             )
-            .unwrap_err();
-            assert_eq!(error.to_string(), format!("bad.conf:1: {message}"));
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.starts_with(&format!("bad.toml:1:{}: required form", setting.len() + 4)),
+                "{error}"
+            );
+            assert!(error.contains(setting), "{error}");
+        }
+    }
+
+    #[test]
+    fn incomplete_assignment_reports_location_and_reason() {
+        let error = Config::parse("[log]\nbatch-size =", Path::new("bad.toml")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "bad.toml:2:13: invalid or incomplete TOML"
+        );
+    }
+
+    #[test]
+    fn configuration_sections_require_tables() {
+        let path = Path::new("bad.toml");
+        for (name, populated) in [
+            ("core", r#"[["micro", "+line", "file"]]"#),
+            ("log", r#"[["git", "log", "--oneline"], 10]"#),
+            ("status", r#"[["git", "diff"], [1, 2]]"#),
+            ("diff", r#"[["git", "show", "--no-patch"]]"#),
+        ] {
+            for array in ["[]", populated, "[{}]"] {
+                let input = format!("{name} = {array}");
+                let error = Config::parse(&input, path).unwrap_err().to_string();
+                assert!(
+                    error.starts_with(&format!("bad.toml:1:{}:", name.len() + 4))
+                        && error.contains("expected a TOML table"),
+                    "{input}: {error}"
+                );
+            }
+        }
+
+        let config = Config::parse(
+            "core = {}\nlog = { batch-size = 10 }\n[status]\n[diff]\n",
+            path,
+        )
+        .unwrap();
+        assert_eq!(config.batch_size, 10);
+    }
+
+    #[test]
+    fn rejects_invalid_schema_and_bindings_with_locations() {
+        for (contents, line, message) in [
+            ("set batch-size 2", 1, "expected"),
+            ("unknown = 2", 1, "unknown field"),
+            ("[unknown]", 1, "unknown field"),
+            ("[log]\nbatch-size = 2\nbatch-size = 3", 3, "duplicate key"),
+            ("[log]\ncommand = ['git', 1]", 2, "invalid type"),
+            ("batch-size = 2", 1, "unknown field"),
+            ("[show]", 1, "unknown field"),
+            ("[log]\neditor = []", 2, "unknown field"),
+            ("[diff.filter]\ncommand = []", 1, "unknown field"),
+            ("[bindings]\nenter = 'quit'", 2, "reserved"),
+            ("[bindings]\nbs = 'quit'", 2, "reserved"),
+            ("[bindings]\n\"\\n\" = 'quit'", 2, "control characters"),
+            ("[bindings]\n\"ctrl-\\t\" = 'quit'", 2, "control characters"),
+            ("[bindings]\nunknown = 'quit'", 2, "unknown key"),
+            ("[bindings]\nj = 'unknown'", 2, "unknown action"),
+            (
+                "[bindings]\nesc = 'quit'\nescape = 'back'",
+                3,
+                "multiple bindings",
+            ),
+        ] {
+            let error = Config::parse(contents, Path::new("bad.toml"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.starts_with(&format!("bad.toml:{line}:")), "{error}");
+            assert!(error.contains(message), "{error}");
         }
     }
 }

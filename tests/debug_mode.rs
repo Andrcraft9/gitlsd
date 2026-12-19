@@ -15,7 +15,7 @@ static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
 #[cfg(unix)]
 fn presentation_filter() -> &'static str {
     // Keep headers intact while coloring all lines and transforming content.
-    "set diff-filter = sed 's/^/\x1b[31m/; s/$/\x1b[m/; s/changed/FILTERED/; s/worktree/FILTERED/; /txt/!s/untracked/FILTERED/; /txt/!s/staged/FILTERED/; s/variants/FILTERED-METADATA/'\n"
+    "[diff]\nfilter-command = [\"sed\", \"s/^/\\u001b[31m/; s/$/\\u001b[m/; s/changed/FILTERED/; s/worktree/FILTERED/; /txt/!s/untracked/FILTERED/; /txt/!s/staged/FILTERED/; s/variants/FILTERED-METADATA/\"]\n"
 }
 
 #[cfg(unix)]
@@ -105,7 +105,7 @@ fn filtered_status_refreshes_after_staging_and_unstaging_untracked_file() {
 #[test]
 fn missing_diff_filter_errors_identify_every_affected_view() {
     let directory = status_fixture();
-    let config = "set diff-filter = gitlsd-missing-filter-executable\n";
+    let config = "[diff]\nfilter-command = [\"gitlsd-missing-filter-executable\"]\n";
     for (script, operation) in [("", "preview"), ("d", "show diff"), ("s", "staged diff")] {
         let output = stdout(run_in(&directory, script, config));
         assert!(output.contains(&format!("diff filter `gitlsd-missing-filter-executable` for {operation} failed: could not launch")), "{output}");
@@ -117,11 +117,7 @@ fn missing_diff_filter_errors_identify_every_affected_view() {
         unstaged.contains("for unstaged diff failed: could not launch"),
         "{unstaged}"
     );
-    let disabled = stdout(run_in(
-        &directory,
-        "s",
-        &format!("{config}set diff-filter =\n"),
-    ));
+    let disabled = stdout(run_in(&directory, "s", "[diff]\nfilter-command = []\n"));
     assert!(disabled.contains("screen=status"));
 }
 
@@ -132,20 +128,20 @@ fn structural_filter_changes_report_missing_patch_and_empty_diffs_stay_empty() {
     let filtered = stdout(run_in(
         &directory,
         "d;enter",
-        "set diff-filter = sed 's/diff --git/patch/'\n",
+        "[diff]\nfilter-command = [\"sed\", \"s/diff --git/patch/\"]\n",
     ));
     assert!(filtered.contains("Patch location unavailable"));
     git(&directory, &["commit", "--allow-empty", "-qm", "empty"]);
     let empty = stdout(run_in(
         &directory,
         "d",
-        "set diff-filter = printf DECORATION\n",
+        "[diff]\nfilter-command = [\"printf\", \"DECORATION\"]\n",
     ));
     assert!(!empty.contains("DECORATION"));
     let clean = stdout(run_in(
         &directory,
         "s",
-        "set diff-filter = printf DECORATION\n",
+        "[diff]\nfilter-command = [\"printf\", \"DECORATION\"]\n",
     ));
     assert!(!clean.contains("DECORATION"));
 }
@@ -154,7 +150,7 @@ fn structural_filter_changes_report_missing_patch_and_empty_diffs_stay_empty() {
 #[test]
 fn header_preserving_filter_may_insert_lines_without_breaking_file_jumps() {
     let show = show_fixture();
-    let config = "set diff-filter = sed '/^diff --git/i inserted-by-filter'\n";
+    let config = "[diff]\nfilter-command = [\"sed\", \"/^diff --git/i inserted-by-filter\"]\n";
     let jumped = stdout(run_in(&show, "d;down;enter", config));
     assert!(jumped.contains("show.selected=1\n"), "{jumped}");
     assert!(!jumped.contains("Patch location unavailable"));
@@ -172,7 +168,7 @@ fn fixture() -> PathBuf {
 fn config_file(contents: &str) -> PathBuf {
     let index = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
     let path =
-        std::env::temp_dir().join(format!("gitlsd-test-{}-{index}.conf", std::process::id()));
+        std::env::temp_dir().join(format!("gitlsd-test-{}-{index}.toml", std::process::id()));
     fs::write(&path, contents).unwrap();
     path
 }
@@ -409,7 +405,7 @@ fn scripted_navigation_selects_expected_commit_and_prints_rows() {
 
 #[test]
 fn branch_argument_loads_commits_reachable_from_that_branch() {
-    let output = stdout(run_branch("main", "", "set batch-size 1\n"));
+    let output = stdout(run_branch("main", "", "[log]\nbatch-size = 1\n"));
     assert!(output.contains("commit=83a053085fed98911e07d443b9c9da2f590800ce\n"));
     assert!(output.contains("Add changelog check\n"));
     assert!(!output.contains("Fix globe draping glitch\n"));
@@ -417,7 +413,7 @@ fn branch_argument_loads_commits_reachable_from_that_branch() {
 
 #[test]
 fn crossing_batch_boundary_loads_additional_distinct_commits() {
-    let output = stdout(run("down;down", "set batch-size 2\n"));
+    let output = stdout(run("down;down", "[log]\nbatch-size = 2\n"));
     assert!(output.contains("loaded=4\n"));
     assert!(output.contains("selected=2\n"));
     assert!(output.contains("commit=61a574eb73905ede0e7d94fb22e1ba0ec4d9a00a\n"));
@@ -429,7 +425,7 @@ fn crossing_batch_boundary_loads_additional_distinct_commits() {
 fn goto_command_loads_and_selects_a_commit_from_later_history() {
     let output = stdout(run(
         ":;g;o;t;o;space;f;2;1;3;8;f;3;enter",
-        "set batch-size 2\n",
+        "[log]\nbatch-size = 2\n",
     ));
 
     assert!(output.contains("loaded=4\n"));
@@ -440,27 +436,27 @@ fn goto_command_loads_and_selects_a_commit_from_later_history() {
 
 #[test]
 fn search_repeats_without_crossing_boundaries() {
-    let unloaded = stdout(run("/;C;o;r;r;e;c;t;l;y;enter", "set batch-size 2\n"));
+    let unloaded = stdout(run("/;C;o;r;r;e;c;t;l;y;enter", "[log]\nbatch-size = 2\n"));
     assert!(unloaded.contains("commit=f2138f311d2a3a64a4121756ffda9cbef84c527b\n"));
     assert!(unloaded.contains("loaded=4\n"));
 
-    let next = stdout(run("/;G;L;space;J;S;enter;n", "set batch-size 10\n"));
+    let next = stdout(run("/;G;L;space;J;S;enter;n", "[log]\nbatch-size = 10\n"));
     assert!(next.contains("commit=5b3e8f5e72efbdd144143a2cbbcd5e6477491433\n"));
 
-    let previous = stdout(run("/;G;L;space;J;S;enter;n;N", "set batch-size 10\n"));
+    let previous = stdout(run("/;G;L;space;J;S;enter;n;N", "[log]\nbatch-size = 10\n"));
     assert!(previous.contains("commit=aaed0069a29bd77ca37a12f4477b41eb3fa9572f\n"));
     assert!(previous.contains("status=Match for `GL JS`\n"));
 
     let end = stdout(run(
         "/;v;3;.;3;0;.;0;-;r;c;.;1;enter;n;n",
-        "set log git log --oneline HEAD~5..HEAD\nset batch-size 10\n",
+        "[log]\ncommand = [\"git\", \"log\", \"--oneline\", \"HEAD~5..HEAD\"]\nbatch-size = 10\n",
     ));
     assert!(end.contains("commit=5b3e8f5e72efbdd144143a2cbbcd5e6477491433\n"));
     assert!(end.contains("status=(END)\n"));
 
     let top = stdout(run(
         "/;v;3;.;3;0;.;0;-;r;c;.;1;enter;N",
-        "set log git log --oneline HEAD~5..HEAD\nset batch-size 10\n",
+        "[log]\ncommand = [\"git\", \"log\", \"--oneline\", \"HEAD~5..HEAD\"]\nbatch-size = 10\n",
     ));
     assert!(top.contains("commit=61a574eb73905ede0e7d94fb22e1ba0ec4d9a00a\n"));
     assert!(top.contains("status=(TOP)\n"));
@@ -470,7 +466,7 @@ fn search_repeats_without_crossing_boundaries() {
 fn help_reflects_effective_configuration_and_quit_is_clean() {
     let help = stdout(run(
         ":;h;e;l;p;enter",
-        "set log git log --oneline --all\nset batch-size 3\nbind x move-down\n",
+        "[log]\ncommand = [\"git\", \"log\", \"--oneline\", \"--all\"]\nbatch-size = 3\n[bindings]\nx = \"move-down\"\n",
     ));
     assert!(help.contains("screen=help\n"));
     assert!(help.contains("setting.log=\"git\" \"log\" \"--oneline\" \"--all\"\n"));
@@ -509,7 +505,7 @@ fn q_backs_out_through_focus_levels_before_quitting() {
 #[test]
 fn log_shortcut_returns_directly_to_the_log_without_resetting_selection() {
     for script in ["down;?;m", "down;d;enter;enter;m", "down;d;x"] {
-        let output = stdout(run(script, "bind x log-mode\n"));
+        let output = stdout(run(script, "[bindings]\nx = \"log-mode\"\n"));
         assert!(output.contains("screen=log\n"), "{output}");
         assert!(output.contains("selected=1\n"), "{output}");
     }
@@ -526,18 +522,21 @@ fn log_shortcut_returns_directly_to_the_log_without_resetting_selection() {
 
 #[test]
 fn custom_bindings_dispatch_for_literal_and_named_separator_keys() {
-    let literal = stdout(run("x", "bind x move-down\n"));
+    let literal = stdout(run("x", "[bindings]\nx = \"move-down\"\n"));
     assert!(literal.contains("selected=1\n"));
 
-    let semicolon = stdout(run("semicolon", "bind semicolon move-down\n"));
+    let semicolon = stdout(run("semicolon", "[bindings]\nsemicolon = \"move-down\"\n"));
     assert!(semicolon.contains("selected=1\n"));
 }
 
 #[test]
 fn horizontal_navigation_is_configurable_and_reported_in_debug_output() {
-    let output = stdout(run("x", "bind x scroll-right\nbind y scroll-left\n"));
+    let output = stdout(run(
+        "x",
+        "[bindings]\nx = \"scroll-right\"\ny = \"scroll-left\"\n",
+    ));
     assert!(output.contains("log.horizontal-offset=1\n"), "{output}");
-    let help = stdout(run(":;h;e;l;p;enter", "bind x scroll-right\n"));
+    let help = stdout(run(":;h;e;l;p;enter", "[bindings]\nx = \"scroll-right\"\n"));
     assert!(help.contains("binding.x=scroll-right\n"));
 }
 
@@ -545,7 +544,7 @@ fn horizontal_navigation_is_configurable_and_reported_in_debug_output() {
 fn configured_git_argv_preserves_format_and_filters_history() {
     let output = stdout(run(
         "",
-        "set log git log --format='CUSTOM %s' --fixed-strings --grep 'Correctly validate'\n",
+        "[log]\ncommand = [\"git\", \"log\", \"--format=CUSTOM %s\", \"--fixed-strings\", \"--grep\", \"Correctly validate\"]\n",
     ));
     assert!(output.contains("commit=f2138f311d2a3a64a4121756ffda9cbef84c527b\n"));
     assert!(output.contains("display=CUSTOM Correctly validate light transition properties\n"));
@@ -555,7 +554,7 @@ fn configured_git_argv_preserves_format_and_filters_history() {
 fn preview_uses_selected_non_head_commit_id() {
     let output = stdout(run_preview(
         "down",
-        "set preview git show --format=%H --no-patch\n",
+        "[log]\npreview-command = [\"git\", \"show\", \"--format=%H\", \"--no-patch\"]\n",
     ));
     let selected = "aaed0069a29bd77ca37a12f4477b41eb3fa9572f";
     assert!(output.contains(&format!("commit={selected}\n")));
@@ -574,12 +573,11 @@ fn rows_match_git_with_pagination_and_pathspec() {
         vec!["--format=LABEL %h %s", "--", "package.json"],
     ] {
         let config = format!(
-            "set batch-size 2\nset log git log {}\n",
-            options
-                .iter()
-                .map(|arg| format!("'{arg}'"))
-                .collect::<Vec<_>>()
-                .join(" ")
+            "[log]\nbatch-size = 2\ncommand = {:?}\n",
+            ["git", "log"]
+                .into_iter()
+                .chain(options.iter().copied())
+                .collect::<Vec<_>>(),
         );
         let output = stdout(run("down;down", &config));
         let mut expected = Vec::new();
@@ -619,7 +617,7 @@ fn rows_match_git_with_pagination_and_pathspec() {
 
 #[test]
 fn custom_display_search_and_color_are_plain_in_debug() {
-    let config = "set batch-size 2\nset log git log --color=always --format='%C(red)ONLYDISPLAY%C(reset) %s'\n";
+    let config = "[log]\nbatch-size = 2\ncommand = [\"git\", \"log\", \"--color=always\", \"--format=%C(red)ONLYDISPLAY%C(reset) %s\"]\n";
     let output = stdout(run("/;O;N;L;Y;D;I;S;P;L;A;Y;enter;n;N", config));
     assert!(output.contains("selected=1\n"));
     assert!(output.contains("display=ONLYDISPLAY GL JS v3.30.0\n"));
@@ -640,10 +638,16 @@ fn incompatible_configuration_has_location_and_actionable_error() {
         "git log --format=%B",
         "git log --format=%h%n%s",
     ] {
-        let output = run("", &format!("set log {command}\n"));
+        let output = run(
+            "",
+            &format!(
+                "[log]\ncommand = {:?}\n",
+                command.split_whitespace().collect::<Vec<_>>()
+            ),
+        );
         assert!(!output.status.success(), "{command}");
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains(".conf:1:"), "{error}");
+        assert!(error.contains(".toml:2:"), "{error}");
         assert!(
             error.contains("one-line") || error.contains("required form"),
             "{error}"
@@ -657,9 +661,19 @@ fn discovers_default_config_from_home() {
     let home = std::env::temp_dir().join(format!("gitlsd-home-{}-{index}", std::process::id()));
     let config_directory = home.join(".config/gitlsd");
     fs::create_dir_all(&config_directory).unwrap();
+    fs::write(config_directory.join("config"), "set batch-size 1\n").unwrap();
+    let defaults = stdout(
+        command()
+            .args(["--debug", "?"])
+            .env("HOME", &home)
+            .current_dir(fixture())
+            .output()
+            .unwrap(),
+    );
+    assert!(defaults.contains("setting.config=defaults\n"));
     fs::write(
-        config_directory.join("config"),
-        "set batch-size 1\nbind x move-down\n",
+        config_directory.join("config.toml"),
+        "[log]\nbatch-size = 1\n[bindings]\nx = \"move-down\"\n",
     )
     .unwrap();
 
@@ -681,7 +695,7 @@ fn creates_default_config_once() {
         "gitlsd-create-config-{}-{index}",
         std::process::id()
     ));
-    let path = home.join(".config/gitlsd/config");
+    let path = home.join(".config/gitlsd/config.toml");
 
     let created = command()
         .arg("--create-config")
@@ -698,9 +712,17 @@ fn creates_default_config_once() {
         format!("Created configuration at {}\n", path.display())
     );
     let contents = fs::read_to_string(&path).unwrap();
-    assert!(contents.contains("set batch-size = 100\n"));
-    assert!(contents.contains("bind j = move-down\n"));
-    assert!(contents.contains("bind ctrl-c = quit\n"));
+    let tables: Vec<_> = contents
+        .lines()
+        .filter(|line| line.starts_with('['))
+        .collect();
+    assert_eq!(
+        tables,
+        ["[core]", "[log]", "[status]", "[diff]", "[bindings]"]
+    );
+    assert!(contents.contains("batch-size = 100\n"));
+    assert!(contents.contains("j = \"move-down\"\n"));
+    assert!(contents.contains("ctrl-c = \"quit\"\n"));
 
     let exists = command()
         .arg("--create-config")
@@ -726,7 +748,7 @@ fn creates_delta_config_once() {
         "gitlsd-create-delta-config-{}-{index}",
         std::process::id()
     ));
-    let path = home.join(".config/gitlsd/config");
+    let path = home.join(".config/gitlsd/config.toml");
 
     let created = command()
         .arg("--create-config-delta")
@@ -743,9 +765,12 @@ fn creates_delta_config_once() {
         format!("Created configuration at {}\n", path.display())
     );
     let contents = fs::read_to_string(&path).unwrap();
-    assert!(contents.contains("set preview = \"git\" \"show\" \"--stat\" \"--color=always\"\n"));
+    assert!(
+        contents
+            .contains("preview-command = [\"git\", \"show\", \"--stat\", \"--color=always\"]\n")
+    );
     assert!(contents.contains(
-        "set diff-filter = \"delta\" \"--paging\" \"never\" \"--line-numbers\" \"--light\""
+        "filter-command = [\"delta\", \"--paging\", \"never\", \"--line-numbers\", \"--light\""
     ));
     for (kind, label) in [
         ("added", "added:"),
@@ -755,11 +780,9 @@ fn creates_delta_config_once() {
         ("copied", "copied:"),
     ] {
         assert!(contents.contains(&format!("\"--file-{kind}-label={label}\"")));
-        assert!(contents.contains(&format!(
-            "set diff-filter-file-{kind}-label = \"{label}\"\n"
-        )));
+        assert!(contents.contains(&format!("filter-file-{kind}-label = \"{label}\"\n")));
     }
-    assert!(contents.contains("set editor = \"code\" \"-g\" \"--goto\" \"file:line\"\n"));
+    assert!(contents.contains("editor = [\"code\", \"-g\", \"--goto\", \"file:line\"]\n"));
 
     let exists = command()
         .arg("--create-config-delta")
@@ -783,10 +806,10 @@ fn invalid_script_key_and_config_return_actionable_errors() {
             .contains("script key 1: unknown key `not-a-key`")
     );
 
-    let invalid_config = run("", "set batch-size nope\n");
+    let invalid_config = run("", "[log]\nbatch-size = \"nope\"\n");
     assert!(!invalid_config.status.success());
     let error = String::from_utf8_lossy(&invalid_config.stderr);
-    assert!(error.contains(":1: batch size must be a positive integer"));
+    assert!(error.contains(".toml:2:14: invalid type"));
 }
 
 #[test]
@@ -813,7 +836,7 @@ fn preview_is_enabled_by_default_and_custom_command_is_used() {
 
     let custom = stdout(run_preview(
         "",
-        "set preview git show --format='CUSTOM %H' --no-patch\n",
+        "[log]\npreview-command = [\"git\", \"show\", \"--format=CUSTOM %H\", \"--no-patch\"]\n",
     ));
     assert!(custom.contains("  CUSTOM 446bbe66962e288ae9b2ab8b500b92dfa4da892a\n"));
 }
@@ -835,7 +858,7 @@ fn preview_toggle_focus_scrolling_and_search_are_scriptable() {
 fn preview_command_failure_is_recoverable() {
     let output = stdout(run_preview(
         "down",
-        "set preview git show --not-a-real-option\n",
+        "[log]\npreview-command = [\"git\", \"show\", \"--not-a-real-option\"]\n",
     ));
     assert!(output.contains("selected=1\n"));
     assert!(output.contains("status=Could not load preview:"));
@@ -860,7 +883,7 @@ fn show_opens_full_screen_with_metadata_files_and_all_diff() {
 fn configured_editor_request_uses_selected_show_file_and_repository_root() {
     let output = stdout(run(
         "d;e",
-        "set editor = code -g --goto file:line\nbind e open-editor",
+        "[core]\neditor = [\"code\", \"-g\", \"--goto\", \"file:line\"]\n[bindings]\ne = \"open-editor\"\n",
     ));
     assert!(
         output.contains(&format!("editor.directory={}", fixture().display())),
@@ -874,7 +897,7 @@ fn configured_editor_request_uses_selected_show_file_and_repository_root() {
 fn show_uses_custom_commands_for_non_head_selection_but_fixed_file_list() {
     let output = stdout(run(
         "down;d",
-        "set show-commit git show --format='META %H' --no-patch\nset show git show --format='DIFF %H' --patch\n",
+        "[diff]\nmetadata-command = [\"git\", \"show\", \"--format=META %H\", \"--no-patch\"]\ncommand = [\"git\", \"show\", \"--format=DIFF %H\", \"--patch\"]\n",
     ));
     let selected = "aaed0069a29bd77ca37a12f4477b41eb3fa9572f";
     assert!(output.contains("screen=show\n"));
@@ -959,7 +982,7 @@ fn braces_navigate_files_in_focused_diffs() {
         let actual = stdout(run_in(
             directory,
             &format!("{open};enter;x"),
-            "bind x next-file\n",
+            "[bindings]\nx = \"next-file\"\n",
         ));
         let expected = stdout(run_in(directory, &format!("{open};down;enter"), ""));
         for field in ["selected", "diff.offset"] {
@@ -995,7 +1018,7 @@ fn show_diff_scrolling_updates_the_file_explorer_selection() {
 fn show_jump_reports_missing_headers_without_filtering_diff() {
     let output = stdout(run(
         "d;down;enter",
-        "set show git show --format='CUSTOM %H' --no-patch\n",
+        "[diff]\ncommand = [\"git\", \"show\", \"--format=CUSTOM %H\", \"--no-patch\"]\n",
     ));
     assert!(output.contains("screen=show\n"));
     assert!(output.contains("show.focus=diff\n"));
@@ -1005,7 +1028,10 @@ fn show_jump_reports_missing_headers_without_filtering_diff() {
 
 #[test]
 fn show_load_failure_keeps_log_recoverable_and_identifies_stage() {
-    let output = stdout(run("d", "set show-commit git show --not-a-real-option\n"));
+    let output = stdout(run(
+        "d",
+        "[diff]\nmetadata-command = [\"git\", \"show\", \"--not-a-real-option\"]\n",
+    ));
     assert!(output.contains("screen=log\n"));
     assert!(output.contains("status=Could not load show: Git show metadata failed:"));
     assert!(output.contains("selected=0\n"));
@@ -1013,7 +1039,10 @@ fn show_load_failure_keeps_log_recoverable_and_identifies_stage() {
 
 #[test]
 fn show_diff_failure_is_reported_without_entering_partial_show_mode() {
-    let output = stdout(run("d", "set show git show --not-a-real-option\n"));
+    let output = stdout(run(
+        "d",
+        "[diff]\ncommand = [\"git\", \"show\", \"--not-a-real-option\"]\n",
+    ));
     assert!(output.contains("screen=log\n"));
     assert!(output.contains("status=Could not load show: Git show diff failed:"));
 }
@@ -1137,14 +1166,18 @@ fn status_reads_and_mutates_from_the_repository_root_when_started_in_a_subdirect
 #[test]
 fn status_diff_is_configurable_but_discovery_remains_fixed() {
     let directory = status_fixture();
-    let output = stdout(run_in(&directory, "s", "set status-diff git diff --stat\n"));
+    let output = stdout(run_in(
+        &directory,
+        "s",
+        "[status]\ndiff-command = [\"git\", \"diff\", \"--stat\"]\n",
+    ));
     assert!(output.contains("status.unstaged:\n"));
     assert!(output.contains("file changed") || output.contains("files changed"));
 
     let missing_header = stdout(run_in(
         &directory,
         "s;enter",
-        "set status-diff git diff --no-patch\n",
+        "[status]\ndiff-command = [\"git\", \"diff\", \"--no-patch\"]\n",
     ));
     assert!(missing_header.contains("status.focus=diff\n"));
     assert!(missing_header.contains("status=Patch location unavailable for"));
@@ -1176,7 +1209,11 @@ fn revert_is_status_only_and_can_be_rebound() {
     let path = directory.join("partial.txt");
     stdout(run_in(&directory, "R;d;R", ""));
     assert_eq!(fs::read(&path).unwrap(), b"index\nworktree\n");
-    stdout(run_in(&directory, "s;x", "bind x status-revert\n"));
+    stdout(run_in(
+        &directory,
+        "s;x",
+        "[bindings]\nx = \"status-revert\"\n",
+    ));
     assert_eq!(fs::read(&path).unwrap(), b"index\n");
 }
 
@@ -1374,10 +1411,12 @@ fn status_mutations_use_exact_special_paths() {
 
 #[cfg(unix)]
 fn generic_filter_config() -> &'static str {
-    r#"set diff-filter = sed -E 's/\x1b\[[0-9;]*m//g; s|^diff --git a/.* b/|\n文件: |; s|^@@ -[0-9,]+ [+]([0-9]+)(,[0-9]+)? @@.*$|\n区块: \1: code|; s/version/FILTERED/g'
-set diff-filter-file-modified-label = "文件:"
-set diff-filter-hunk-label = "区块:"
-set editor = code --goto file:line
+    r#"[diff]
+filter-command = ["sed", "-E", 's/\x1b\[[0-9;]*m//g; s|^diff --git a/.* b/|\n文件: |; s|^@@ -[0-9,]+ [+]([0-9]+)(,[0-9]+)? @@.*$|\n区块: \1: code|; s/version/FILTERED/g']
+filter-file-modified-label = "文件:"
+filter-hunk-label = "区块:"
+[core]
+editor = ["code", "--goto", "file:line"]
 "#
 }
 
@@ -1554,7 +1593,7 @@ fn chunk_navigation_in_show_and_both_status_groups() {
         let custom = stdout(run_in(
             &directory,
             &format!("{open};enter;x;x;y"),
-            "bind x next-chunk\nbind y previous-chunk\n",
+            "[bindings]\nx = \"next-chunk\"\ny = \"previous-chunk\"\n",
         ));
         assert_eq!(snapshot_offset(&custom, mode), headers[0]);
         assert_eq!(
@@ -1565,7 +1604,7 @@ fn chunk_navigation_in_show_and_both_status_groups() {
             )),
             stdout(run_in(&directory, open, ""))
         );
-        let omitted = "set diff-filter = sed '/@@/d'\n";
+        let omitted = "[diff]\nfilter-command = [\"sed\", \"/@@/d\"]\n";
         assert_eq!(
             stdout(run_in(
                 &directory,
@@ -1708,7 +1747,7 @@ fn status_chunk_mutations_use_raw_content_and_require_visible_chunks() {
     let output = stdout(run_in(
         &directory,
         "s;enter;u",
-        "set diff-filter = sed 's/version/FILTERED/g'\n",
+        "[diff]\nfilter-command = [\"sed\", \"s/version/FILTERED/g\"]\n",
     ));
     assert!(!output.contains("Could not"), "{output}");
     let index = String::from_utf8(git_output(&directory, &["show", ":a.txt"])).unwrap();
@@ -1718,7 +1757,7 @@ fn status_chunk_mutations_use_raw_content_and_require_visible_chunks() {
     let output = stdout(run_in(
         &directory,
         "s;enter;R",
-        "set diff-filter = sed '/@@/d'\n",
+        "[diff]\nfilter-command = [\"sed\", \"/@@/d\"]\n",
     ));
     assert!(output.contains("Selected chunk unavailable"), "{output}");
     assert_eq!(fs::read(directory.join("a.txt")).unwrap(), before);

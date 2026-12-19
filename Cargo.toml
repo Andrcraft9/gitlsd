@@ -1,6 +1,6 @@
 [package]
 name = "gitlsd"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "A minimal Git browser for logs, status, and diffs"
@@ -16,5 +16,7 @@ pedantic = "deny"
 clap = { version = "4.6.2", features = ["derive"] }
 crossterm = "0.28.1"
 ratatui = "0.29.0"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8.23"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.0"

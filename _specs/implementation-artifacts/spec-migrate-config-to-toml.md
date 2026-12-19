@@ -14,15 +14,15 @@ context: ['{project-root}/README.md', '{project-root}/CONTRIBUTING.md', '{projec
 
 **Problem:** gitlsd maintains a custom line tokenizer and directive parser for configuration, creating avoidable parsing code and shell-like quoting rules for values that are ultimately executed as an argv list.
 
-**Approach:** Replace the line-oriented format with typed TOML deserialization using `serde` and `toml`. Represent Git commands as string arrays and bindings as a table, while preserving runtime defaults, validation, direct process execution, and effective-configuration output.
+**Approach:** Replace the line-oriented format with typed TOML deserialization using `serde` and `toml`. Group settings under `[core]`, `[log]`, `[status]`, `[diff]`, with global `[bindings]` and command arguments expressed as string arrays, while preserving runtime defaults, validation, direct process execution, and effective-configuration output.
 
 ## Boundaries & Constraints
 
-**Always:** Parse a strict TOML schema; overlay supplied values and bindings onto `Config::default()`; preserve argv elements exactly; execute Git directly without a shell; retain command-prefix, positive-batch-size, reserved-key, action, and one-line-log validation; report the config path and useful source location for invalid input; keep missing-default and explicit-file I/O behavior; update the shipped sample and user documentation.
+**Always:** Parse a strict TOML schema; overlay supplied values and bindings onto `Config::default()`; preserve argv elements exactly; execute Git directly without a shell; retain command-prefix, positive-batch-size, reserved-key, action, and one-line-log validation; report the config path and useful source location for invalid input; keep missing-default and explicit-file I/O behavior; update the generated configuration and user documentation.
 
 **Never:** Interpret command arrays as shell strings; silently accept unknown TOML fields; retain or translate the old directive syntax; change Git pagination, rendering, search, preview, key vocabulary, default values, or the public runtime shape of `Config`.
 
-**Decision:** Use `$HOME/.config/gitlsd/config.toml` as the default path and rename repository-owned configuration samples and test files to `.toml`. Legacy default-path migration behavior is out of scope.
+**Decision:** Use `$HOME/.config/gitlsd/config.toml` as the default path and generate TOML with `--create-config` and `--create-config-delta`, and use `.toml` for test files. Legacy default-path migration behavior is out of scope.
 
 ## I/O & Edge-Case Matrix
 
@@ -32,7 +32,7 @@ context: ['{project-root}/README.md', '{project-root}/CONTRIBUTING.md', '{projec
 | Exact argv | Arrays containing spaces, empty strings, `=`, `#`, quotes, backslashes, or `--` pathspec | Every array element reaches `Config` unchanged and help remains unambiguous | Wrong TOML value types are rejected with path and location |
 | Custom bindings | `[bindings]` maps literal or named keys to action names | Valid entries overlay defaults | Unknown/reserved keys and unknown actions are rejected |
 | Command policy | Valid `git log` and `git show` arrays | Existing direct execution and one-row-per-commit behavior continue | Wrong prefixes and incompatible multiline log options are actionable errors |
-| Invalid schema | Malformed TOML, duplicate keys, unknown top-level field/table, or zero batch size | No configuration is applied | Error identifies the source file and useful line/column where available |
+| Invalid schema | Malformed TOML, duplicate keys, unknown field or table, or zero batch size | No configuration is applied | Error identifies the source file and useful line/column where available |
 
 </frozen-after-approval>
 
@@ -43,7 +43,6 @@ context: ['{project-root}/README.md', '{project-root}/CONTRIBUTING.md', '{projec
 - `src/config.rs` tests -- replace custom-syntax fixtures and cover defaults, exact arrays, strict schema/type handling, validation failures, binding overlay, reserved input keys, and diagnostic locations.
 - `tests/debug_mode.rs` -- express all test configurations as TOML while retaining end-to-end coverage for loading, Git argv, pagination/pathspecs, help, bindings, preview, and errors; use a TOML-oriented temporary suffix.
 - `README.md` -- document TOML arrays and `[bindings]`, the chosen default filename, strict validation, and direct non-shell execution.
-- `gitlsd.conf` → `gitlsd.toml` -- rename and convert the shipped example to the selected format.
 - `src/git.rs` (`pair_records`) and `src/config.rs` validation messages -- replace legacy `set log ...` guidance with TOML array examples without changing execution behavior.
 - `src/cli.rs` (`Cli::config`) -- identify `--config` input as TOML; keep option semantics unchanged.
 - `ARCHITECTURE.md`, `PLAN.md`, application/UI modules, and `tests/fixtures/mapbox-gl-js` -- no change expected because module boundaries, feature scope, and fixture state remain unchanged.
@@ -54,7 +53,7 @@ context: ['{project-root}/README.md', '{project-root}/CONTRIBUTING.md', '{projec
 - [ ] `Cargo.toml`, `Cargo.lock` -- add the deserialization dependencies with the smallest required feature set.
 - [ ] `src/config.rs` -- implement the strict TOML overlay and source-aware validation; delete the custom tokenizer/parser; update focused unit tests.
 - [ ] `tests/debug_mode.rs` -- migrate configuration fixtures and retain behavioral assertions.
-- [ ] `README.md`, sample configuration, `src/cli.rs`, `src/git.rs` -- publish the new syntax and remove stale directive-form guidance.
+- [ ] `README.md`, `src/cli.rs`, `src/git.rs` -- publish the new syntax and remove stale directive-form guidance.
 - [ ] Repository validation -- format, lint, test all targets/features, verify release help, whitespace, and fixture cleanliness.
 
 **Acceptance Criteria:**
@@ -73,7 +72,8 @@ context: ['{project-root}/README.md', '{project-root}/CONTRIBUTING.md', '{projec
 Deserialize into a private optional-field representation rather than deriving directly onto public `Config`: this supports partial files and binding overlays while keeping runtime types stable. Use deserialization-backed validation or spanned values where needed so domain errors retain TOML source locations. A representative file is:
 
 ```toml
-log = ["git", "log", "--oneline", "--format=%h %an: %s"]
+[log]
+command = ["git", "log", "--oneline", "--format=%h %an: %s"]
 batch-size = 100
 
 [bindings]

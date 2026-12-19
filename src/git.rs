@@ -1829,7 +1829,7 @@ fn pair_records(display: &[u8], ids: &[u8]) -> Result<Vec<CommitRecord>, GitErro
             .iter()
             .any(|id| !matches!(id.len(), 40 | 64) || !id.iter().all(u8::is_ascii_hexdigit))
     {
-        return Err(GitError::Output("configured output does not contain exactly one line per commit; use `set log git log --oneline` or a one-line `--format`".into()));
+        return Err(GitError::Output("configured output does not contain exactly one line per commit; use `command = [\"git\", \"log\", \"--oneline\"]` in `[log]` or a one-line `--format`".into()));
     }
     Ok(rows
         .into_iter()
