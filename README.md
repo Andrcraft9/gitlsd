@@ -44,3 +44,4 @@ cargo run -- --debug 'down;down;up'
 - [Contributing](CONTRIBUTING.md)
 - [Architecture](ARCHITECTURE.md)
 - [Project plan](PLAN.md)
+- [Instructions for coding agents](AGENTS.md)
