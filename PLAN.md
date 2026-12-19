@@ -3,7 +3,7 @@
 ## Planned: features
 
 - [ ] Multi-line log entries: navigate entries not lines
-- [ ] Support .toml format for configuration file
+- [x] Support .toml format for configuration file
 
 Done:
 - [x] Preview split view
