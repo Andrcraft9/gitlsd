@@ -517,7 +517,7 @@ fn custom_bindings_dispatch_for_literal_and_named_separator_keys() {
 #[test]
 fn horizontal_navigation_is_configurable_and_reported_in_debug_output() {
     let output = stdout(run("x", "bind x scroll-right\nbind y scroll-left\n"));
-    assert!(output.contains("log.horizontal-offset=35\n"), "{output}");
+    assert!(output.contains("log.horizontal-offset=1\n"), "{output}");
     let help = stdout(run(":;h;e;l;p;enter", "bind x scroll-right\n"));
     assert!(help.contains("binding.x=scroll-right\n"));
 }
@@ -1493,7 +1493,7 @@ fn chunk_navigation_in_show_and_both_status_groups() {
         assert_eq!(headers.len(), 4, "{initial}");
         for fullscreen in [false, true] {
             let focus = if fullscreen {
-                "enter;enter;right"
+                "enter;enter;shift-right"
             } else {
                 "enter;right"
             };
@@ -1524,7 +1524,10 @@ fn chunk_navigation_in_show_and_both_status_groups() {
                 assert!(output.contains(&format!("{mode}.focus=diff\n")));
                 assert!(output.contains(&format!("{mode}.diff.fullscreen={fullscreen}\n")));
                 assert!(
-                    output.contains(&format!("{mode}.diff.horizontal-offset=40\n")),
+                    output.contains(&format!(
+                        "{mode}.diff.horizontal-offset={}\n",
+                        if fullscreen { 40 } else { 1 }
+                    )),
                     "{output}"
                 );
             }

@@ -766,6 +766,8 @@ impl App {
             }
             NavigationAction::ScrollRight
             | NavigationAction::ScrollLeft
+            | NavigationAction::ScrollRightFast
+            | NavigationAction::ScrollLeftFast
             | NavigationAction::ScrollStart
             | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
         }
@@ -784,6 +786,8 @@ impl App {
                 NavigationAction::PageUp => self.page_show_up(),
                 NavigationAction::ScrollRight
                 | NavigationAction::ScrollLeft
+                | NavigationAction::ScrollRightFast
+                | NavigationAction::ScrollLeftFast
                 | NavigationAction::ScrollStart
                 | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
             },
@@ -817,6 +821,8 @@ impl App {
                 NavigationAction::PageUp => self.move_show_diff(10, false),
                 NavigationAction::ScrollRight
                 | NavigationAction::ScrollLeft
+                | NavigationAction::ScrollRightFast
+                | NavigationAction::ScrollLeftFast
                 | NavigationAction::ScrollStart
                 | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
             },
@@ -836,6 +842,8 @@ impl App {
                 NavigationAction::PageUp => self.page_status_up(),
                 NavigationAction::ScrollRight
                 | NavigationAction::ScrollLeft
+                | NavigationAction::ScrollRightFast
+                | NavigationAction::ScrollLeftFast
                 | NavigationAction::ScrollStart
                 | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
             },
@@ -876,6 +884,8 @@ impl App {
                 NavigationAction::PageUp => self.move_status_diff(10, false),
                 NavigationAction::ScrollRight
                 | NavigationAction::ScrollLeft
+                | NavigationAction::ScrollRightFast
+                | NavigationAction::ScrollLeftFast
                 | NavigationAction::ScrollStart
                 | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
             },
@@ -907,6 +917,8 @@ impl App {
             }
             NavigationAction::ScrollRight
             | NavigationAction::ScrollLeft
+            | NavigationAction::ScrollRightFast
+            | NavigationAction::ScrollLeftFast
             | NavigationAction::ScrollStart
             | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
         }
@@ -948,6 +960,8 @@ impl App {
             }
             NavigationAction::ScrollRight
             | NavigationAction::ScrollLeft
+            | NavigationAction::ScrollRightFast
+            | NavigationAction::ScrollLeftFast
             | NavigationAction::ScrollStart
             | NavigationAction::ScrollEnd => self.scroll_horizontal(action),
         }
@@ -1243,7 +1257,12 @@ impl App {
 
     fn scroll_horizontal(&mut self, action: NavigationAction) {
         let maximum = self.max_horizontal_offset();
-        let step = (self.horizontal_viewport_width / 2).max(1);
+        let step = match action {
+            NavigationAction::ScrollLeftFast | NavigationAction::ScrollRightFast => {
+                (self.horizontal_viewport_width / 2).max(1)
+            }
+            _ => 1,
+        };
         let offset = if self.log.preview_focused && matches!(self.screen, Screen::Log) {
             &mut self.log.preview_horizontal_offset
         } else {
@@ -1266,8 +1285,12 @@ impl App {
         *offset = match action {
             NavigationAction::ScrollStart => 0,
             NavigationAction::ScrollEnd => maximum,
-            NavigationAction::ScrollLeft => offset.saturating_sub(step),
-            NavigationAction::ScrollRight => offset.saturating_add(step).min(maximum),
+            NavigationAction::ScrollLeft | NavigationAction::ScrollLeftFast => {
+                offset.saturating_sub(step)
+            }
+            NavigationAction::ScrollRight | NavigationAction::ScrollRightFast => {
+                offset.saturating_add(step).min(maximum)
+            }
             _ => *offset,
         };
     }
@@ -2847,16 +2870,16 @@ mod tests {
         app.set_horizontal_viewport_width(4);
 
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(app.log.log_horizontal_offset, 2);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollLeft),
+            Action::Navigation(NavigationAction::ScrollLeftFast),
             &mut history,
         );
         assert_eq!(app.log.log_horizontal_offset, 2);
@@ -2864,16 +2887,16 @@ mod tests {
 
         app.dispatch(Action::Global(GlobalAction::Help), &mut history);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(app.screen.help().unwrap().horizontal_offset, 2);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollLeft),
+            Action::Navigation(NavigationAction::ScrollLeftFast),
             &mut history,
         );
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollLeft),
+            Action::Navigation(NavigationAction::ScrollLeftFast),
             &mut history,
         );
         assert_eq!(app.screen.help().unwrap().horizontal_offset, 0);
@@ -2883,16 +2906,16 @@ mod tests {
         app.handle_key(Key::Enter, &mut history);
         app.log.preview_lines = vec!["abcdef".into()];
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(app.log.preview_horizontal_offset, 2);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollLeft),
+            Action::Navigation(NavigationAction::ScrollLeftFast),
             &mut history,
         );
         assert_eq!(app.log.preview_horizontal_offset, 0);
@@ -2954,7 +2977,7 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_scroll_moves_half_the_viewport_width() {
+    fn fast_horizontal_scroll_moves_half_the_viewport_width() {
         let mut app = App::new(Config::default());
         let mut history = FakeHistory {
             records: vec![CommitRecord {
@@ -2967,19 +2990,27 @@ mod tests {
         app.set_horizontal_viewport_width(10);
 
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(app.log.log_horizontal_offset, 5);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(app.log.log_horizontal_offset, 10);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollLeft),
+            Action::Navigation(NavigationAction::ScrollLeftFast),
             &mut history,
         );
+        assert_eq!(app.log.log_horizontal_offset, 5);
+        app.handle_key(Key::Right, &mut history);
+        assert_eq!(app.log.log_horizontal_offset, 6);
+        app.handle_key(Key::Left, &mut history);
+        assert_eq!(app.log.log_horizontal_offset, 5);
+        app.handle_key(Key::ShiftRight, &mut history);
+        assert_eq!(app.log.log_horizontal_offset, 10);
+        app.handle_key(Key::ShiftLeft, &mut history);
         assert_eq!(app.log.log_horizontal_offset, 5);
     }
 
@@ -3540,13 +3571,18 @@ mod tests {
         assert_eq!(app.screen.show().unwrap().show_selected, Some(20));
         app.dispatch(Action::Navigation(NavigationAction::PageUp), &mut history);
         assert_eq!(app.screen.show().unwrap().show_selected, Some(10));
+        app.handle_key(Key::Right, &mut history);
+        assert_eq!(
+            app.screen.show().unwrap().show_explorer_horizontal_offset,
+            1
+        );
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(
             app.screen.show().unwrap().show_explorer_horizontal_offset,
-            2
+            3
         );
         assert_eq!(app.screen.show().unwrap().show_diff_horizontal_offset, 0);
         assert_eq!(app.log.selected, 1);
@@ -3652,7 +3688,7 @@ mod tests {
             .push("x".repeat(200));
         app.set_horizontal_viewport_width(4);
         app.dispatch(
-            Action::Navigation(NavigationAction::ScrollRight),
+            Action::Navigation(NavigationAction::ScrollRightFast),
             &mut history,
         );
         assert_eq!(app.screen.show().unwrap().show_diff_horizontal_offset, 2);

@@ -38,6 +38,8 @@ pub enum NavigationAction {
     ScrollEnd,
     ScrollRight,
     ScrollLeft,
+    ScrollRightFast,
+    ScrollLeftFast,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -77,7 +79,7 @@ pub enum StatusAction {
 }
 
 impl Action {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Navigation(NavigationAction::MoveDown),
         Self::Navigation(NavigationAction::MoveUp),
         Self::Navigation(NavigationAction::NextChunk),
@@ -90,6 +92,8 @@ impl Action {
         Self::Navigation(NavigationAction::ScrollEnd),
         Self::Navigation(NavigationAction::ScrollRight),
         Self::Navigation(NavigationAction::ScrollLeft),
+        Self::Navigation(NavigationAction::ScrollRightFast),
+        Self::Navigation(NavigationAction::ScrollLeftFast),
         Self::Search(SearchAction::Start),
         Self::Search(SearchAction::Next),
         Self::Search(SearchAction::Previous),
@@ -136,6 +140,8 @@ impl NavigationAction {
             Self::ScrollEnd => "scroll-end",
             Self::ScrollRight => "scroll-right",
             Self::ScrollLeft => "scroll-left",
+            Self::ScrollRightFast => "scroll-right-fast",
+            Self::ScrollLeftFast => "scroll-left-fast",
         }
     }
 }
@@ -215,6 +221,8 @@ pub enum Key {
     End,
     Left,
     Right,
+    ShiftLeft,
+    ShiftRight,
     Escape,
     Enter,
     Backspace,
@@ -239,6 +247,8 @@ impl Key {
             Self::End => "end".into(),
             Self::Left => "left".into(),
             Self::Right => "right".into(),
+            Self::ShiftLeft => "shift-left".into(),
+            Self::ShiftRight => "shift-right".into(),
             Self::Escape => "esc".into(),
             Self::Enter => "enter".into(),
             Self::Backspace => "backspace".into(),
@@ -263,6 +273,8 @@ impl FromStr for Key {
             "end" => Ok(Self::End),
             "left" => Ok(Self::Left),
             "right" => Ok(Self::Right),
+            "shift-left" => Ok(Self::ShiftLeft),
+            "shift-right" => Ok(Self::ShiftRight),
             "esc" | "escape" => Ok(Self::Escape),
             "enter" | "return" => Ok(Self::Enter),
             "backspace" | "bs" => Ok(Self::Backspace),
@@ -337,6 +349,8 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        use NavigationAction::{ScrollLeftFast, ScrollRightFast};
+
         let bindings = [
             (
                 Key::Char('j'),
@@ -373,6 +387,8 @@ impl Default for Config {
                 Action::Navigation(NavigationAction::ScrollRight),
             ),
             (Key::Left, Action::Navigation(NavigationAction::ScrollLeft)),
+            (Key::ShiftRight, Action::Navigation(ScrollRightFast)),
+            (Key::ShiftLeft, Action::Navigation(ScrollLeftFast)),
             (Key::Char('/'), Action::Search(SearchAction::Start)),
             (Key::Char('n'), Action::Search(SearchAction::Next)),
             (Key::Char('N'), Action::Search(SearchAction::Previous)),
@@ -1653,6 +1669,8 @@ mod tests {
             "scroll-end",
             "scroll-right",
             "scroll-left",
+            "scroll-right-fast",
+            "scroll-left-fast",
             "search",
             "search-next",
             "search-previous",

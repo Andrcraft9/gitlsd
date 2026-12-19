@@ -415,7 +415,7 @@ mod tests {
             preview: Vec::new(),
         };
         app.initialize(&mut history).unwrap();
-        let output = run_script(&mut app, &mut history, "right;right;left").unwrap();
+        let output = run_script(&mut app, &mut history, "shift-right;right;left").unwrap();
         assert!(output.contains("log.horizontal-offset=40\n"));
         assert!(output.contains("preview.horizontal-offset=0\n"));
         assert!(output.contains("help.horizontal-offset=0\n"));
