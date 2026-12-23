@@ -2,7 +2,7 @@
 
 <p>
   <img src="logo.png" alt="gitlsd logo" width="120" align="left">
-  <code>gitlsd</code> is a CLI wrapper around git for inspecting and interacting with logs, status, and diffs. It aims to be a modern, minimal, and focused alternative to <code>tig</code>.
+  <code>gitlsd</code> is a minimal terminal UI for Git designed around three essential operations: git log, git status, and git diff - l,s,d. It aims to be a modern, minimal, and focused alternative to <code>tig</code>.
 </p>
 <br clear="left">
 
