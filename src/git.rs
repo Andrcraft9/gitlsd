@@ -672,7 +672,7 @@ impl GitHistory {
             let failure = |reason: String| GitError::Filter {
                 operation: operation.into(),
                 command: safe_text(executable, false),
-                reason: safe_text(&reason, false),
+                reason: error_text(&reason),
             };
             let mut child = Command::new(executable)
                 .args(arguments)
@@ -774,9 +774,7 @@ impl GitHistory {
         if !output.status.success() {
             return Err(GitError::Process {
                 status: output.status.code(),
-                stderr: safe_text(&String::from_utf8_lossy(&output.stderr), false)
-                    .trim()
-                    .to_owned(),
+                stderr: error_text(&String::from_utf8_lossy(&output.stderr)),
             });
         }
         Ok(output.stdout)
@@ -803,17 +801,23 @@ impl GitHistory {
                         .status
                         .code()
                         .map_or_else(|| "signal".into(), |code| code.to_string()),
-                    if output.stderr.is_empty() {
-                        "no error output".into()
-                    } else {
-                        safe_text(&String::from_utf8_lossy(&output.stderr), false)
-                            .trim()
-                            .to_owned()
-                    }
+                    error_text(&String::from_utf8_lossy(&output.stderr))
                 ),
             });
         }
         Ok(output.stdout)
+    }
+
+    fn outside_repository(&self) -> bool {
+        Command::new("git")
+            .args(["rev-parse", "--git-dir"])
+            .env("LC_ALL", "C")
+            .current_dir(&self.directory)
+            .output()
+            .is_ok_and(|output| {
+                !output.status.success()
+                    && output.stderr.starts_with(b"fatal: not a git repository (")
+            })
     }
 
     fn repository_root(&self) -> Result<PathBuf, GitError> {
@@ -836,9 +840,7 @@ impl GitHistory {
                         .status
                         .code()
                         .map_or_else(|| "signal".into(), |code| code.to_string()),
-                    safe_text(&String::from_utf8_lossy(&output.stderr), false)
-                        .trim()
-                        .to_owned()
+                    error_text(&String::from_utf8_lossy(&output.stderr))
                 ),
             });
         }
@@ -873,13 +875,7 @@ impl GitHistory {
                         .status
                         .code()
                         .map_or_else(|| "signal".into(), |code| code.to_string()),
-                    if output.stderr.is_empty() {
-                        "no error output".into()
-                    } else {
-                        safe_text(&String::from_utf8_lossy(&output.stderr), false)
-                            .trim()
-                            .to_owned()
-                    }
+                    error_text(&String::from_utf8_lossy(&output.stderr))
                 ),
             });
         }
@@ -944,9 +940,7 @@ impl GitHistory {
         } else {
             Err(GitError::Status {
                 stage: "HEAD discovery".into(),
-                reason: safe_text(&String::from_utf8_lossy(&output.stderr), false)
-                    .trim()
-                    .to_owned(),
+                reason: error_text(&String::from_utf8_lossy(&output.stderr)),
             })
         }
     }
@@ -976,6 +970,11 @@ impl HistorySource for GitHistory {
             [format!("--skip={offset}"), format!("--max-count={limit}")],
         );
         let display = match self.run(&arguments) {
+            Err(GitError::Process {
+                status: Some(128), ..
+            }) if self.outside_repository() => {
+                return Err(GitError::OutsideRepository);
+            }
             Err(GitError::Process { ref stderr, .. }) if is_unborn_error(stderr) => {
                 return Err(GitError::Unborn);
             }
@@ -1219,9 +1218,9 @@ impl HistorySource for GitHistory {
             .map_err(|error| failure(&error.to_string()))?;
         let written = writer.join().map_err(|_| failure("Patch writer failed"))?;
         if !output.status.success() {
-            return Err(failure(
-                safe_text(&String::from_utf8_lossy(&output.stderr), false).trim(),
-            ));
+            return Err(failure(&error_text(&String::from_utf8_lossy(
+                &output.stderr,
+            ))));
         }
         written.map_err(|error| failure(&error.to_string()))?;
         Ok(())
@@ -1841,6 +1840,20 @@ fn pair_records(display: &[u8], ids: &[u8]) -> Result<Vec<CommitRecord>, GitErro
         .collect())
 }
 
+fn error_text(input: &str) -> String {
+    let message = input
+        .trim()
+        .lines()
+        .map(|line| safe_text(&line.replace(['\t', '\r'], " "), false))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if message.is_empty() {
+        "no error output".into()
+    } else {
+        message
+    }
+}
+
 /// Retain SGR colors and remove other terminal control sequences.
 #[must_use]
 pub fn safe_text(input: &str, retain_sgr: bool) -> String {
@@ -1912,6 +1925,7 @@ pub enum GitError {
         command: String,
         reason: String,
     },
+    OutsideRepository,
     Unborn,
 }
 
@@ -1927,11 +1941,7 @@ impl fmt::Display for GitError {
                 formatter,
                 "Git log failed (exit {}): {}",
                 status.map_or_else(|| "signal".into(), |code| code.to_string()),
-                if stderr.is_empty() {
-                    "no error output"
-                } else {
-                    stderr
-                }
+                stderr
             ),
             Self::Output(reason) => write!(formatter, "could not parse Git log output: {reason}"),
             Self::Show { stage, reason } => write!(formatter, "Git show {stage} failed: {reason}"),
@@ -1946,6 +1956,7 @@ impl fmt::Display for GitError {
                 formatter,
                 "diff filter `{command}` for {operation} failed: {reason}"
             ),
+            Self::OutsideRepository => write!(formatter, "not a Git repository"),
             Self::Unborn => write!(formatter, "repository has no commits yet"),
         }
     }
@@ -2428,6 +2439,15 @@ mod tests {
         assert_eq!(rows[0].id, id);
         assert!(pair_records(b"two\nlines\n", format!("{id}\n").as_bytes()).is_err());
     }
+    #[test]
+    fn error_text_preserves_lines_and_removes_terminal_sequences() {
+        assert_eq!(
+            error_text("\x1b[31mfailed\x1b[m\r\ntry\tthis\n"),
+            "failed\ntry this"
+        );
+        assert_eq!(error_text("\n"), "no error output");
+    }
+
     #[test]
     fn only_sgr_survives_and_plain_text_is_stable() {
         let input = "\x1b[31mred\x1b[m\x1b[2J\x1b]52;clipboard\x07\t";

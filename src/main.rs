@@ -10,13 +10,13 @@ use clap::Parser;
 use gitlsd::app::App;
 use gitlsd::cli::Cli;
 use gitlsd::config::{Config, CreateDefaultConfig};
-use gitlsd::git::{GitHistory, current_directory};
+use gitlsd::git::{GitError, GitHistory, current_directory};
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("gitlsd: {error}");
+            eprintln!("gitlsd: error: {error}");
             ExitCode::FAILURE
         }
     }
@@ -55,7 +55,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_branch(cli.branch.as_deref());
     let mut app = App::new(config);
-    app.initialize(&mut source)?;
+    match app.initialize(&mut source) {
+        Err(error @ GitError::OutsideRepository) => {
+            println!("gitlsd: {error}");
+            return Ok(());
+        }
+        result => result?,
+    }
 
     #[cfg(debug_assertions)]
     if let Some(script) = cli.debug {

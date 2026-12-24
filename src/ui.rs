@@ -336,7 +336,9 @@ fn render_with_states(
         ),
     }
 
-    let status = app.input_label().unwrap_or_else(|| app.status().to_owned());
+    let status = app
+        .input_label()
+        .unwrap_or_else(|| app.status().replace('\n', " "));
     frame.render_widget(Paragraph::new(status), chunks[1]);
 }
 

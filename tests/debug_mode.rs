@@ -813,18 +813,37 @@ fn invalid_script_key_and_config_return_actionable_errors() {
 }
 
 #[test]
-fn git_failure_outside_repository_is_actionable() {
-    let directory = std::env::temp_dir().join(format!("gitlsd-not-repo-{}", std::process::id()));
-    fs::create_dir_all(&directory).unwrap();
+fn invalid_revision_prints_readable_git_error() {
     let output = command()
-        .args(["--config", config_file("").to_str().unwrap(), "--debug", ""])
-        .current_dir(directory)
+        .arg("--config")
+        .arg(config_file(""))
+        .arg("wrong_hash")
+        .current_dir(fixture())
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("Git log failed"));
-    assert!(error.contains("not a git repository"));
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.starts_with("gitlsd: error: "), "{error}");
+    assert!(error.contains("wrong_hash"), "{error}");
+    assert!(!error.contains('�'), "{error}");
+}
+
+#[test]
+fn outside_repository_prints_message_and_exits_successfully() {
+    let directory = std::env::temp_dir().join(format!("gitlsd-not-repo-{}", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    for args in [vec![], vec!["--debug", ""]] {
+        let output = command()
+            .arg("--config")
+            .arg(config_file(""))
+            .args(args)
+            .env("GIT_CEILING_DIRECTORIES", directory.parent().unwrap())
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert_eq!(output.stderr, b"");
+        assert_eq!(stdout(output), "gitlsd: not a Git repository\n");
+    }
 }
 
 #[test]
