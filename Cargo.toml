@@ -1,9 +1,10 @@
 [package]
 name = "gitlsd"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 rust-version = "1.85"
 description = "A minimal Git browser for logs, status, and diffs"
+repository = "https://github.com/Andrcraft9/gitlsd"
 license = "MIT"
 
 [lints.rust]
