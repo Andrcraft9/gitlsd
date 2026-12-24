@@ -28,5 +28,4 @@ changes before committing.
 
 ## Documentation
 
-- Update documentation when a change affects project behavior, usage, setup, architecture, or workflow.
 - Keep `README.md`, `ARCHITECTURE.md`, `AGENTS.md`, `CONTRIBUTING.md`, and other relevant docs consistent with the code.
